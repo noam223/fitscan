@@ -20,7 +20,7 @@ struct DimensionMm: Codable, Equatable, Hashable {
     static let empty = DimensionMm(valueMm: nil, uncertaintyMm: nil, confidence: .low)
 
     var isMeasured: Bool { valueMm != nil }
-
+}
 
 struct ProfileSample: Codable, Equatable, Hashable, Identifiable {
     var id: UUID

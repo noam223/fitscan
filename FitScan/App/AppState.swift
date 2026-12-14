@@ -6,8 +6,14 @@ import Observation
 final class AppState {
     let store: ProjectStore
 
-    init(store: ProjectStore = ProjectStore()) {
+    init() {
+        let store = ProjectStore()
         self.store = store
-        self.store.load()
+        store.load()
+    }
+
+    init(store: ProjectStore) {
+        self.store = store
+        store.load()
     }
 }
