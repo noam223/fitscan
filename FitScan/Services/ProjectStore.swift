@@ -211,6 +211,9 @@ final class ProjectStore {
         var room = Room(projectId: project.id, name: String(localized: "rooms.placeholder"))
         var wall = Wall(roomId: room.id, label: String(localized: "demo.wall"), kind: .niche)
         wall.applyScanResult(MockScanScenario.nicheWithSkirting.makeResult(duration: 16))
+        if let span = WallBandReadings(wall: wall).narrowest?.widthMm {
+            wall.cabinet = .suggested(forSpanMm: span, depthMm: wall.depth.valueMm)
+        }
         room.walls = [wall]
         project.rooms = [room]
         projects.insert(project, at: 0)

@@ -18,9 +18,10 @@ enum MockScanScenario: String, CaseIterable, Identifiable {
         case .fullWallStraight:
             let widthMm = 3120
             let heightMm = 2550
-            let samples: [ProfileSample] = stride(from: 0, through: widthMm, by: 250).map { x in
-                ProfileSample(xMm: Double(x), deviationMm: sin(Double(x) / 460), heightMm: 1400)
-            }
+            // Same relative heights as the mesh profiler: 15 %, 50 % and 85 % of the wall.
+            let samples = ProfileSample.demoBand(widthMm: widthMm, heightMm: 383, left: 0, right: 0.5, bow: 1.0, stepMm: 250)
+                + ProfileSample.demoBand(widthMm: widthMm, heightMm: 1275, left: 0.3, right: 0.8, bow: 1.2, stepMm: 250)
+                + ProfileSample.demoBand(widthMm: widthMm, heightMm: 2168, left: 0.6, right: 1.0, bow: 0.8, stepMm: 250)
             return ScanResult(
                 width: DimensionMm(valueMm: widthMm, uncertaintyMm: 3, confidence: .high),
                 height: DimensionMm(valueMm: heightMm, uncertaintyMm: 4, confidence: .high),
@@ -33,11 +34,10 @@ enum MockScanScenario: String, CaseIterable, Identifiable {
         case .bowedWall:
             let widthMm = 1640
             let heightMm = 2380
-            let samples: [ProfileSample] = stride(from: 0, through: widthMm, by: 100).map { x in
-                let t = Double(x) / Double(widthMm)
-                let deviation = 7.5 * sin(t * .pi) - 1.0
-                return ProfileSample(xMm: Double(x), deviationMm: deviation, heightMm: 1100)
-            }
+            // Both edges bow outwards at mid-height, so the middle span is the widest.
+            let samples = ProfileSample.demoBand(widthMm: widthMm, heightMm: 195, left: 1.0, right: -1.0, bow: 7.5, stepMm: 100)
+                + ProfileSample.demoBand(widthMm: widthMm, heightMm: 1190, left: -2.5, right: 3.5, bow: 6.0, stepMm: 100)
+                + ProfileSample.demoBand(widthMm: widthMm, heightMm: 2280, left: -1.0, right: 0.5, bow: 4.0, stepMm: 100)
             return ScanResult(
                 width: DimensionMm(valueMm: widthMm, uncertaintyMm: 6, confidence: .medium),
                 height: DimensionMm(valueMm: heightMm, uncertaintyMm: 7, confidence: .medium),

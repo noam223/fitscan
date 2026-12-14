@@ -26,6 +26,8 @@ struct Wall: Identifiable, Codable, Equatable, Hashable {
     var profileSamples: [ProfileSample]
     var skirting: SkirtingInfo
     var measurements: [Measurement]
+    /// Optional so stores written before cabinet planning still decode.
+    var cabinet: CabinetFit? = nil
 
     var capture: CaptureMetadata?
     // Retain the origin of the profile even after editing all linear dimensions.

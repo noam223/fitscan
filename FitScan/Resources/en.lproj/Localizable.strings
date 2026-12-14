@@ -115,6 +115,45 @@
 "walls.override_warning" = "Only changed dimensions will be marked manual with low confidence. Scan uncertainty won’t apply to them.";
 "walls.edit_dimensions" = "Edit dimensions";
 
+/* Wall width bands */
+"walls.band.skirting" = "Width at skirting centre";
+"walls.band.bottom" = "Width at bottom";
+"walls.band.middle" = "Width at middle";
+"walls.band.top" = "Width at top";
+"walls.band.skirting.short" = "Skirting";
+"walls.band.bottom.short" = "Bottom";
+"walls.band.middle.short" = "Middle";
+"walls.band.top.short" = "Top";
+"walls.band.at" = "at %@";
+"walls.band.measured" = "on a sampled height";
+"walls.band.estimated" = "estimated between sampled heights";
+"walls.band.picker" = "Width line";
+"walls.band.raise" = "Raise measuring height";
+"walls.band.lower" = "Lower measuring height";
+"walls.band.reset" = "Reset height";
+"walls.band.reset_all" = "Reset";
+"walls.band.drag_help" = "Drag a width line or its label to read the width at any height. Solid lines sit on a sampled height; dashed lines and ≈ are estimated between samples.";
+"walls.band.exaggerated" = "Edge lean is exaggerated so it is visible.";
+"walls.band.a11y.hint" = "Swipe up or down to move the measuring height.";
+
+/* Cabinet fit */
+"walls.cabinet" = "Cabinet fit";
+"walls.cabinet.planned" = "Plan a cabinet for this wall";
+"walls.cabinet.help" = "Enter the cabinet body to see the side closures to cut at each sampled height.";
+"walls.cabinet.plan" = "Plan cabinet";
+"walls.cabinet.edit" = "Edit cabinet";
+"walls.cabinet.width" = "Body width";
+"walls.cabinet.height" = "Body height";
+"walls.cabinet.depth" = "Body depth";
+"walls.cabinet.height.help" = "Leave the height empty for floor to ceiling. The body is centred on the wall.";
+"walls.cabinet.clearance" = "Clearance per side";
+"walls.cabinet.clearance.help" = "Gap left free between each closure and the wall for caulk.";
+"walls.cabinet.fits" = "The body fits with closures on both sides.";
+"walls.cabinet.too_wide" = "The body is %lld mm too wide to keep the clearance.";
+"walls.cabinet.closure.left" = "Left closure";
+"walls.cabinet.closure.right" = "Right closure";
+"walls.cabinet.closure.range" = "%@ mm";
+
 /* Scan */
 "scan.title" = "LiDAR scan";
 "scan.step" = "Step %d of 4";

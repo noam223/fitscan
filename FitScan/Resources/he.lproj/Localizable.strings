@@ -115,6 +115,45 @@
 "walls.override_warning" = "רק מידות ששונו יסומנו כידניות עם ביטחון נמוך. אי־הוודאות של הסריקה לא תחול עליהן.";
 "walls.edit_dimensions" = "ערוך מידות";
 
+/* Wall width bands */
+"walls.band.skirting" = "רוחב במרכז הסוקל";
+"walls.band.bottom" = "רוחב למטה";
+"walls.band.middle" = "רוחב באמצע";
+"walls.band.top" = "רוחב למעלה";
+"walls.band.skirting.short" = "סוקל";
+"walls.band.bottom.short" = "למטה";
+"walls.band.middle.short" = "אמצע";
+"walls.band.top.short" = "למעלה";
+"walls.band.at" = "בגובה %@";
+"walls.band.measured" = "בגובה שנדגם";
+"walls.band.estimated" = "משוער בין גבהים שנדגמו";
+"walls.band.picker" = "קו רוחב";
+"walls.band.raise" = "הגבה את גובה המדידה";
+"walls.band.lower" = "הנמך את גובה המדידה";
+"walls.band.reset" = "אפס גובה";
+"walls.band.reset_all" = "איפוס";
+"walls.band.drag_help" = "גררו קו רוחב או את התווית שלו כדי לקרוא את הרוחב בכל גובה. קו רציף נמצא בגובה שנדגם; קו מקווקו ו־≈ הם הערכה בין דגימות.";
+"walls.band.exaggerated" = "נטיית הדפנות מוגדלת כדי שתהיה נראית.";
+"walls.band.a11y.hint" = "החליקו למעלה או למטה כדי להזיז את גובה המדידה.";
+
+/* Cabinet fit */
+"walls.cabinet" = "התאמת ארון";
+"walls.cabinet.planned" = "תכנון ארון לקיר זה";
+"walls.cabinet.help" = "הזינו את גוף הארון כדי לראות את רוחב הסגירות לחיתוך בכל גובה שנדגם.";
+"walls.cabinet.plan" = "תכנון ארון";
+"walls.cabinet.edit" = "עריכת ארון";
+"walls.cabinet.width" = "רוחב הגוף";
+"walls.cabinet.height" = "גובה הגוף";
+"walls.cabinet.depth" = "עומק הגוף";
+"walls.cabinet.height.help" = "השאירו את הגובה ריק לרצפה עד תקרה. הגוף ממורכז על הקיר.";
+"walls.cabinet.clearance" = "מרווח לכל צד";
+"walls.cabinet.clearance.help" = "מרווח פנוי בין כל סגירה לקיר עבור סיליקון.";
+"walls.cabinet.fits" = "הגוף נכנס עם סגירות בשני הצדדים.";
+"walls.cabinet.too_wide" = "הגוף רחב מדי ב־%lld מ״מ כדי לשמור על המרווח.";
+"walls.cabinet.closure.left" = "סגירה שמאלית";
+"walls.cabinet.closure.right" = "סגירה ימנית";
+"walls.cabinet.closure.range" = "%@ מ״מ";
+
 /* Scan */
 "scan.title" = "סריקת LiDAR";
 "scan.step" = "שלב %d מתוך 4";
