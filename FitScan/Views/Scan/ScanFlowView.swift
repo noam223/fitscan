@@ -180,7 +180,7 @@ struct ScanFlowView: View {
             Text("scan.coaching")
                 .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
-                .foregroundStyle(session.supportsHardwareScan ? .primary : .white)
+                .foregroundStyle(session.supportsHardwareScan ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.white))
             if !session.supportsHardwareScan {
                 Text("scan.no_lidar.message")
                     .font(.footnote)
@@ -195,11 +195,11 @@ struct ScanFlowView: View {
         VStack(spacing: 12) {
             if showProgress {
                 ProgressView()
-                    .tint(session.supportsHardwareScan ? .accentColor : .white)
+                    .tint(session.supportsHardwareScan ? Color.accentColor : Color.white)
             }
             Label(text, systemImage: systemImage)
                 .font(.title3)
-                .foregroundStyle(session.supportsHardwareScan ? .primary : .white)
+                .foregroundStyle(session.supportsHardwareScan ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.white))
                 .multilineTextAlignment(.center)
         }
     }

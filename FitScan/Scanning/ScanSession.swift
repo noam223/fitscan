@@ -160,7 +160,7 @@ final class ScanSession {
         }
 
         guard let left = leftHit, let right = rightHit else {
-            phase = .failed(String(localized: MeasurementFailure.missingEdges.localizationKey))
+            phase = .failed(String(localized: String.LocalizationValue(MeasurementFailure.missingEdges.localizationKey)))
             return
         }
 
