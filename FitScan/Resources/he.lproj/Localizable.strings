@@ -70,6 +70,17 @@
 "rooms.partial" = "מידות חלקיות";
 "rooms.check" = "נדרשת בדיקה";
 "rooms.confidence" = "ביטחון: %@";
+"rooms.schematic" = "מתאר החדר";
+"rooms.schematic.empty" = "המתאר ייבנה בזמן סריקת הקירות.";
+"rooms.schematic.unscanned" = "קירות מקווקווים טרם נסרקו.";
+"rooms.schematic.note" = "שרטוט סכמטי, לא בקנה מידה: סדר הקירות והפינות משוערים. רק המידות המסומנות נמדדו.";
+"rooms.schematic.elevation" = "חזית הקיר";
+"rooms.schematic.elevation.note" = "שרטוט סכמטי, לא בקנה מידה. רק המידות המסומנות נמדדו.";
+"rooms.schematic.a11y" = "מתאר החדר, %lld קירות: %@. לא בקנה מידה.";
+"rooms.schematic.a11y.open" = "פותח את פרטי הקיר";
+"rooms.schematic.shape.corner" = "שני קירות הנפגשים בפינה";
+"rooms.schematic.shape.open" = "פתוח בצד אחד";
+"rooms.schematic.shape.closed" = "סביב החדר";
 
 /* Walls */
 "walls.title" = "קירות";

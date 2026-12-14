@@ -70,6 +70,17 @@
 "rooms.partial" = "Partial dimensions";
 "rooms.check" = "Review required";
 "rooms.confidence" = "Confidence: %@";
+"rooms.schematic" = "Room outline";
+"rooms.schematic.empty" = "The outline builds up as walls are scanned.";
+"rooms.schematic.unscanned" = "Dashed walls are not scanned yet.";
+"rooms.schematic.note" = "Schematic, not to scale: wall order and corners are assumed. Only the labelled readings are measured.";
+"rooms.schematic.elevation" = "Wall elevation";
+"rooms.schematic.elevation.note" = "Schematic, not to scale. Only the labelled readings are measured.";
+"rooms.schematic.a11y" = "Room outline, %lld walls: %@. Not to scale.";
+"rooms.schematic.a11y.open" = "Opens the wall details";
+"rooms.schematic.shape.corner" = "two walls meeting at a corner";
+"rooms.schematic.shape.open" = "open on one side";
+"rooms.schematic.shape.closed" = "around the room";
 
 /* Walls */
 "walls.title" = "Walls";

@@ -6,7 +6,7 @@ struct WallDetailView: View {
     let wallId: UUID
 
     private enum Editor: Int, Identifiable {
-        case name, dimensions, skirting, export
+        case name, dimensions, skirting, cabinet, export
         var id: Int { rawValue }
     }
 
@@ -40,6 +40,14 @@ struct WallDetailView: View {
                         Label(wall.isScanned ? String(localized: "walls.edit_dimensions") :
                                 String(localized: "results.input"), systemImage: "pencil.and.ruler")
                             .frame(minHeight: 44)
+                    }
+                    if wall.hasCompleteDimensions {
+                        VStack(alignment: .leading, spacing: Field.gap) {
+                            Text("rooms.schematic.elevation").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                            WallElevationSchematic(wall: wall, interactive: true)
+                            Text("rooms.schematic.elevation.note").font(.footnote).foregroundStyle(.secondary)
+                        }.fieldPanel()
+                        cabinetPanel(wall)
                     }
                     if !wall.profileSamples.isEmpty {
                         ProfileChartView(wall: wall)
@@ -90,6 +98,7 @@ struct WallDetailView: View {
                 case .name: WallEditorView(projectId: projectId, roomId: roomId, mode: .edit(wall))
                 case .dimensions: DimensionOverrideView(projectId: projectId, wall: wall)
                 case .skirting: SkirtingEditorView(projectId: projectId, wall: wall)
+                case .cabinet: CabinetEditorView(projectId: projectId, wall: wall)
                 case .export:
                     if let project = store.project(id: projectId) {
                         ExportSheetView(project: project, roomId: roomId, wallId: wallId)
@@ -99,6 +108,22 @@ struct WallDetailView: View {
         } else {
             ContentUnavailableView("common.error", systemImage: "exclamationmark.triangle")
         }
+    }
+
+    private func cabinetPanel(_ wall: Wall) -> some View {
+        VStack(alignment: .leading, spacing: Field.gap) {
+            Text("walls.cabinet").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            if let cabinet = wall.cabinet {
+                LabeledContent("walls.cabinet.width",
+                               value: MeasurementFormatterUtil.shared.formatMm(cabinet.widthMm))
+                    .font(.subheadline.monospacedDigit())
+                CabinetFitSummary(plan: ClosurePlan(readings: WallBandReadings(wall: wall), cabinet: cabinet))
+            } else {
+                Text("walls.cabinet.help").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Button(wall.cabinet == nil ? "walls.cabinet.plan" : "walls.cabinet.edit") { editor = .cabinet }
+                .frame(minHeight: 44)
+        }.fieldPanel()
     }
 
     private func captureDetails(_ capture: CaptureMetadata) -> some View {

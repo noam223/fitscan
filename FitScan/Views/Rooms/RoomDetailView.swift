@@ -31,6 +31,10 @@ struct RoomDetailView: View {
                                progress: progress)
                     .workspaceHeader()
             }
+            Section {
+                RoomSchematicView(walls: room.walls) { selectedWall = $0 }
+                    .workspaceHeader()
+            }
             Section("walls.title") {
                 ForEach(room.walls) { wall in
                     NavigationLink {
