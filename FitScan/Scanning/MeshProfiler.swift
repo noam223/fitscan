@@ -79,7 +79,7 @@ struct MeshProfiler {
                     ProfileSample(
                         xMm: x,
                         deviationMm: Double(meanDev * MeshGeometry.metersToMm),
-                        heightMm: Double(h * MeshGeometry.metersToMm)
+                        heightMm: Double((h - heightMinMeters) * MeshGeometry.metersToMm)
                     )
                 )
             }
@@ -114,7 +114,7 @@ struct MeshProfiler {
         if coverageRatio < 0.3 { u += 3 }
         if !trackingNormal { u += 2 }
         if triangleCount < 2_000 { u += 2 }
-        // Honest clamp: hardware floor ~3 mm, refuse to look better; cap so UI stays readable.
-        return max(3, min(15, Int(u.rounded())))
+        // Large residuals must not be hidden by a presentation cap.
+        return max(3, Int(u.rounded()))
     }
 }

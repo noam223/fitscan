@@ -1,0 +1,183 @@
+import Accessibility
+import SwiftUI
+
+@MainActor
+struct ScanGuide: View {
+    let session: ScanSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                progress
+                    .layoutPriority(2)
+                ScanViewfinder(session: session)
+                    .frame(minHeight: geometry.size.height * 0.30, maxHeight: .infinity)
+                ViewThatFits(in: .vertical) {
+                    controls.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { controls }
+                        .scrollBounceBehavior(.basedOnSize)
+                }
+                .layoutPriority(1)
+            }
+        }
+        .onChange(of: instruction) { _, message in
+            AccessibilityNotification.Announcement(message).post()
+        }
+    }
+
+    private var stage: (index: Int, name: String) {
+        switch session.phase {
+        case .idle, .coaching: (1, String(localized: "scan.step.prepare"))
+        case .capturing: (2, String(localized: "scan.step.capture"))
+        case .markEdges: (3, String(localized: "scan.step.edges"))
+        default: (4, String(localized: "scan.step.profile"))
+        }
+    }
+
+    private var progress: some View {
+        let step = String(format: String(localized: "scan.step"), locale: .current, stage.index)
+        return VStack(spacing: Field.gap) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(stage.name).font(.headline)
+                    Spacer()
+                    Text(step).font(Field.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Text(step).font(Field.caption.monospacedDigit())
+            }
+            HStack(spacing: 5) {
+                ForEach(1...4, id: \.self) { index in
+                    Rectangle()
+                        .fill(index <= stage.index ? Field.mint : Color.white.opacity(0.22))
+                        .frame(height: 3)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: stage.index)
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, Field.inset)
+        .padding(.vertical, Field.gap)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(stage.name))
+        .accessibilityValue(Text(step))
+    }
+
+    private var instruction: String {
+        let demo = session.usesMockData
+        switch session.phase {
+        case .idle, .coaching:
+            return demo ? String(localized: "scan.mock.choose") : String(localized: "scan.coaching")
+        case .capturing:
+            if demo { return String(localized: "scan.mock.capturing") }
+            if !session.arController.isRunning { return String(localized: "scan.camera_start") }
+            return session.arController.trackingHint ?? String(localized: "scan.capturing")
+        case .markEdges:
+            if demo { return String(localized: "scan.mock.edge") }
+            if let hint = session.arController.trackingHint { return hint }
+            if session.missedEdge { return String(localized: "scan.tap_miss") }
+            return session.edgeStep == .needLeft
+                ? String(localized: "scan.mark_left")
+                : String(localized: "scan.mark_right")
+        default:
+            return String(localized: "scan.sample_profile")
+        }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: Field.gap) {
+            Text(instruction)
+                .font(.title3.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            switch session.phase {
+            case .idle, .coaching:
+                if session.usesMockData { scenarios }
+                Button {
+                    session.beginCapture()
+                } label: {
+                    Label(session.usesMockData ? String(localized: "scan.mock.start") : String(localized: "scan.start"),
+                          systemImage: session.usesMockData ? "play.fill" : "viewfinder")
+                }
+                .disabled(session.phase == .idle)
+            case .capturing where !session.usesMockData:
+                meshProgress
+                Button("scan.mark_edges") { session.beginMarking() }
+                    .disabled(!session.canMarkEdges)
+            case .markEdges:
+                edgeControls
+            default:
+                if !reduceMotion && session.phase == .sampleProfile {
+                    ProgressView().tint(Field.mint).accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(FieldButtonStyle())
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Field.inset)
+    }
+
+    private var scenarios: some View {
+        @Bindable var session = session
+        return Menu {
+            Picker("scan.mock.scenario", selection: $session.mockScenario) {
+                ForEach(MockScanScenario.allCases) { scenario in
+                    Text(LocalizedStringKey(scenario.localizationKey)).tag(scenario)
+                }
+            }
+        } label: {
+            HStack {
+                Text(LocalizedStringKey(session.mockScenario.localizationKey))
+                    .multilineTextAlignment(.leading)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").font(.subheadline)
+            }
+            .font(.headline)
+            .padding(.horizontal)
+            .frame(minHeight: 52)
+            .background(Field.graphite, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("scan.mock.scenario"))
+        .accessibilityValue(Text(LocalizedStringKey(session.mockScenario.localizationKey)))
+    }
+
+    private var meshProgress: some View {
+        let count = session.arController.triangleCount
+        let target = session.meshTarget
+        let status = count >= target
+            ? String(localized: "scan.mesh.ready")
+            : String(format: String(localized: "scan.mesh.count"), locale: .current, count, target)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(status).font(Field.caption.monospacedDigit()).foregroundStyle(.secondary)
+            ProgressView(value: Double(min(count, target)), total: Double(target))
+                .tint(Field.mint)
+                .animation(reduceMotion ? nil : .linear(duration: 0.2), value: count)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(status))
+    }
+
+    private var edgeControls: some View {
+        let left = session.edgeStep == .needLeft
+        return HStack(spacing: Field.gap) {
+            if !left {
+                Button {
+                    session.resetEdges()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .frame(width: 52, height: 52)
+                        .background(Field.graphite, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("scan.undo_edge")
+            }
+            Button {
+                session.markEdge()
+            } label: {
+                Text(left ? String(localized: "scan.edge.left") : String(localized: "scan.edge.right"))
+            }
+            .disabled(!session.usesMockData && !session.arController.isTrackingNormal)
+        }
+    }
+}

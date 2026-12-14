@@ -14,8 +14,7 @@ struct ARContainerView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> ARView {
-        let view = ARView(frame: .zero)
-        view.automaticallyConfigureSession = false
+        let view = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
         controller.attach(arView: view)
 
         let tap = UITapGestureRecognizer(
@@ -23,7 +22,6 @@ struct ARContainerView: UIViewRepresentable {
             action: #selector(Coordinator.handleTap(_:))
         )
         view.addGestureRecognizer(tap)
-        context.coordinator.arView = view
         return view
     }
 
@@ -37,7 +35,6 @@ struct ARContainerView: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         var onTap: (CGPoint) -> Void
-        weak var arView: ARView?
 
         init(onTap: @escaping (CGPoint) -> Void) {
             self.onTap = onTap

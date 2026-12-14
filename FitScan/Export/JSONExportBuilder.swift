@@ -2,18 +2,9 @@ import Foundation
 
 enum JSONExportBuilder {
     static func build(project: Project, roomId: UUID? = nil, wallId: UUID? = nil) -> FitScanExportDocument {
-        let rooms: [Room]
-        if let roomId {
-            rooms = project.rooms.filter { $0.id == roomId }
-        } else {
-            rooms = project.rooms
-        }
-
-        let exportRooms: [ExportRoom] = rooms.map { room in
-            let walls = room.walls.filter { wall in
-                if let wallId { return wall.id == wallId }
-                return true
-            }.map(mapWall)
+        let scope = ExportScope(project: project, roomId: roomId, wallId: wallId, measuredOnly: false)
+        let exportRooms: [ExportRoom] = scope.rooms.map { room in
+            let walls = room.walls.map(mapWall)
             return ExportRoom(id: room.id.uuidString, name: room.name, walls: walls)
         }
 
@@ -49,7 +40,14 @@ enum JSONExportBuilder {
             heightUncertaintyMm: wall.height.uncertaintyMm,
             depthMm: wall.depth.valueMm,
             depthUncertaintyMm: wall.depth.uncertaintyMm,
-            confidence: wall.width.confidence.rawValue,
+            confidence: wall.overallConfidence?.rawValue,
+            widthConfidence: wall.width.isMeasured ? wall.width.confidence.rawValue : nil,
+            heightConfidence: wall.height.isMeasured ? wall.height.confidence.rawValue : nil,
+            depthConfidence: wall.depth.isMeasured ? wall.depth.confidence.rawValue : nil,
+            widthSource: wall.width.source?.rawValue,
+            heightSource: wall.height.source?.rawValue,
+            depthSource: wall.depth.source?.rawValue,
+            isMock: wall.isMock,
             profileSamples: wall.profileSamples.map {
                 ExportProfileSample(xMm: $0.xMm, deviationMm: $0.deviationMm, heightMm: $0.heightMm)
             },
@@ -58,7 +56,8 @@ enum JSONExportBuilder {
                     present: true,
                     heightMm: wall.skirting.heightMm,
                     thicknessMm: wall.skirting.thicknessMm,
-                    clearanceHintMm: wall.skirting.clearanceHintMm
+                    clearanceHintMm: wall.skirting.clearanceHintMm,
+                    source: wall.skirting.source?.rawValue
                 )
                 : ExportSkirting(present: false, heightMm: nil, thicknessMm: nil, clearanceHintMm: nil)
         )

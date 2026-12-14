@@ -7,8 +7,8 @@ struct ProjectEditorView: View {
     }
 
     let mode: Mode
+    var onCreate: ((UUID) -> Void)? = nil
     @Environment(ProjectStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
     @State private var clientName = ""
@@ -16,38 +16,24 @@ struct ProjectEditorView: View {
     @State private var notes = ""
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField(String(localized: "projects.name"), text: $name)
-                    TextField(String(localized: "projects.client"), text: $clientName)
-                    TextField(String(localized: "projects.address"), text: $address)
-                }
-                Section {
-                    TextField(String(localized: "projects.notes"), text: $notes, axis: .vertical)
-                        .lineLimit(3...6)
-                }
+        let suggestedName = suggestion
+        WorkspaceEditor(title: suggestedName == nil ? "projects.edit" : "projects.new",
+                        nameLabel: "projects.name", name: $name, suggestion: suggestedName, save: save) {
+            Section("projects.optional") {
+                TextField("projects.client", text: $clientName)
+                    .textInputAutocapitalization(.words)
+                TextField("projects.address", text: $address, axis: .vertical)
+                    .lineLimit(1...3)
+                TextField("projects.notes", text: $notes, axis: .vertical)
+                    .lineLimit(2...6)
             }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "projects.cancel")) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "projects.save")) { save() }
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .onAppear(perform: populate)
         }
+        .onAppear(perform: populate)
     }
 
-    private var title: String {
-        switch mode {
-        case .create: String(localized: "projects.new")
-        case .edit: String(localized: "common.edit")
-        }
+    private var suggestion: String? {
+        guard case .create = mode else { return nil }
+        return WorkspaceNames.next(String(localized: "projects.project"), among: store.projects.map(\.name))
     }
 
     private func populate() {
@@ -59,23 +45,23 @@ struct ProjectEditorView: View {
         }
     }
 
-    private func save() {
+    private func save(_ name: String) {
         switch mode {
         case .create:
-            _ = store.createProject(
+            let project = store.createProject(
                 name: name,
                 clientName: clientName,
                 address: address,
                 notes: notes
             )
+            onCreate?(project.id)
         case .edit(var project):
-            project.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            project.name = name
             project.clientName = clientName.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             project.address = address.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             project.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             store.updateProject(project)
         }
-        dismiss()
     }
 }
 

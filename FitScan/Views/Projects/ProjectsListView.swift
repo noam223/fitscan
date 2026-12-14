@@ -3,84 +3,93 @@ import SwiftUI
 struct ProjectsListView: View {
     @Environment(ProjectStore.self) private var store
     @State private var showNewProject = false
+    @State private var createdProject: UUID?
+    @State private var selectedProject: UUID?
 
     var body: some View {
-        Group {
-            if store.projects.isEmpty {
-                ContentUnavailableView {
-                    Label(String(localized: "projects.empty.title"), systemImage: "folder.badge.plus")
-                } description: {
-                    Text("projects.empty.subtitle")
-                } actions: {
-                    Button(String(localized: "projects.new")) {
-                        showNewProject = true
+        let projects = store.projects.sorted { $0.updatedAt > $1.updatedAt }
+        List {
+            if let recent = projects.first {
+                Section {
+                    Button { selectedProject = recent.id } label: {
+                        WorkspacePanel(
+                            context: String(localized: "projects.resume"),
+                            symbol: "clock.arrow.circlepath",
+                            title: recent.name,
+                            detail: metadata(recent),
+                            progress: WorkspaceProgress(recent.rooms),
+                            opensProject: true
+                        )
                     }
-                    .buttonStyle(.borderedProminent)
-                    Button(String(localized: "projects.seed_demo")) {
-                        _ = store.seedDemoProject()
+                    .buttonStyle(.plain)
+                    .workspaceHeader()
+                    .workspaceDelete("projects.delete", name: recent.name, message: "projects.delete.warning") {
+                        store.deleteProject(id: recent.id)
+                    }
+                }
+                if projects.count > 1 {
+                    Section("projects.others") {
+                        ForEach(projects.dropFirst()) { project in
+                            // The project can move into the resume slot while its detail is open.
+                            Button { selectedProject = project.id } label: {
+                                HStack {
+                                    WorkspaceRow(title: project.name, detail: metadata(project),
+                                                 progress: WorkspaceProgress(project.rooms),
+                                                 emptyHint: project.rooms.isEmpty ? "rooms.add_first" : "rooms.start")
+                                    Spacer()
+                                    Image(systemName: "chevron.forward")
+                                        .font(.footnote.bold()).foregroundStyle(.secondary)
+                                        .accessibilityHidden(true)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .workspaceDelete("projects.delete", name: project.name, message: "projects.delete.warning") {
+                                store.deleteProject(id: project.id)
+                            }
+                        }
                     }
                 }
             } else {
-                List {
-                    ForEach(store.projects) { project in
-                        NavigationLink(value: project.id) {
-                            ProjectRowView(project: project)
-                        }
-                    }
-                    .onDelete(perform: delete)
+                Section {
+                    WorkspacePanel(context: String(localized: "projects.offline"), symbol: "iphone",
+                                   title: String(localized: "projects.empty.title"),
+                                   detail: String(localized: "projects.empty.subtitle"))
+                        .workspaceHeader()
                 }
             }
-        }
-        .navigationTitle(String(localized: "projects.title"))
-        .navigationDestination(for: UUID.self) { projectId in
-            if let project = store.project(id: projectId) {
-                ProjectDetailView(projectId: project.id)
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showNewProject = true
-                } label: {
-                    Label(String(localized: "projects.new"), systemImage: "plus")
+            Section {
+                Button { selectedProject = store.seedDemoProject().id } label: {
+                    Label("projects.seed_demo", systemImage: "square.stack.3d.up")
+                        .frame(minHeight: 44)
                 }
+            } footer: {
+                if projects.isEmpty { Text("projects.demo_hint") }
             }
         }
-        .sheet(isPresented: $showNewProject) {
-            ProjectEditorView(mode: .create)
+        .fieldBackground()
+        .navigationTitle("app.name")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            WorkspaceAction(title: "projects.new", symbol: "plus") { showNewProject = true }
+        }
+        .navigationDestination(item: $selectedProject) { id in
+            ProjectDetailView(projectId: id)
+        }
+        .sheet(isPresented: $showNewProject, onDismiss: {
+            selectedProject = createdProject
+            createdProject = nil
+        }) {
+            ProjectEditorView(mode: .create) { createdProject = $0 }
         }
     }
 
-    private func delete(at offsets: IndexSet) {
-        for index in offsets {
-            store.deleteProject(id: store.projects[index].id)
-        }
-    }
-}
-
-private struct ProjectRowView: View {
-    let project: Project
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(project.name)
-                .font(.headline)
-            if let client = project.clientName, !client.isEmpty {
-                Text(client)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Text(
-                String(
-                    format: String(localized: "projects.rooms_count"),
-                    locale: .current,
-                    project.rooms.count
-                )
-            )
-            .font(.caption)
-            .foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, 2)
+    private func metadata(_ project: Project) -> String {
+        var parts: [String] = []
+        if let client = project.clientName { parts.append(client) }
+        parts.append(String(format: String(localized: "projects.rooms_count"),
+                            locale: .current, Int64(project.rooms.count)))
+        parts.append(project.updatedAt.formatted(date: .abbreviated, time: .shortened))
+        return parts.joined(separator: " · ")
     }
 }
 

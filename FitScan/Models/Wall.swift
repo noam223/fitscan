@@ -28,13 +28,30 @@ struct Wall: Identifiable, Codable, Equatable, Hashable {
     var measurements: [Measurement]
 
     var capture: CaptureMetadata?
+    // Retain the origin of the profile even after editing all linear dimensions.
+    var isMock: Bool?
     var thumbnailPath: String?
 
     var createdAt: Date
     var updatedAt: Date
 
     var isScanned: Bool {
-        width.isMeasured || height.isMeasured
+        width.isMeasured || height.isMeasured || depth.isMeasured
+    }
+
+    var hasCompleteDimensions: Bool { width.isMeasured && height.isMeasured }
+    var isDemo: Bool { isMock == true }
+    var dimensions: [DimensionMm] { [width, height, depth].filter(\.isMeasured) }
+    var hasManualEdits: Bool { dimensions.contains { $0.source == .manual } }
+    var needsReview: Bool {
+        isScanned && (!hasCompleteDimensions || isDemo || dimensions.contains {
+            $0.confidence == .low || $0.uncertaintyMm == nil || $0.source == nil
+        })
+    }
+
+    var overallConfidence: Confidence? {
+        let levels = dimensions.map(\.confidence)
+        return Confidence.allCases.first { levels.contains($0) }
     }
 
     init(
@@ -70,6 +87,7 @@ struct Wall: Identifiable, Codable, Equatable, Hashable {
     }
 
     mutating func applyScanResult(_ result: ScanResult) {
+        isMock = result.isMock
         width = result.width
         height = result.height
         depth = result.depth
@@ -80,15 +98,11 @@ struct Wall: Identifiable, Codable, Equatable, Hashable {
     }
 
     mutating func applyManualOverride(widthMm: Int?, heightMm: Int?, depthMm: Int?) {
-        if let widthMm {
-            width = DimensionMm(valueMm: widthMm, uncertaintyMm: width.uncertaintyMm, confidence: .low)
-        }
-        if let heightMm {
-            height = DimensionMm(valueMm: heightMm, uncertaintyMm: height.uncertaintyMm, confidence: .low)
-        }
-        if let depthMm {
-            depth = DimensionMm(valueMm: depthMm, uncertaintyMm: depth.uncertaintyMm, confidence: .low)
-        }
+        let previous = dimensions
+        width.overrideIfChanged(widthMm)
+        height.overrideIfChanged(heightMm)
+        depth.overrideIfChanged(depthMm)
+        guard dimensions != previous else { return }
         updatedAt = Date()
     }
 }

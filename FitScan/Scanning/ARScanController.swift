@@ -8,126 +8,83 @@ import ARKit
 import RealityKit
 #endif
 
-enum ARTrackingQuality: Equatable {
-    case unknown
-    case limited(String)
-    case normal
-}
-
 /// Owns the AR session, mesh accumulation, and screen→world raycasts.
-/// Safe on Simulator: `isSupported` is false and methods no-op.
+/// The simulator uses the demo path without attaching an AR view.
 @Observable
 @MainActor
 final class ARScanController {
     private(set) var isRunning = false
     private(set) var triangleCount = 0
-    private(set) var trackingQuality: ARTrackingQuality = .unknown
-    private(set) var meshVertexCount = 0
-    private(set) var lastError: String?
+    private(set) var isTrackingNormal = false
+    private(set) var trackingHint: String?
 
-    /// 0…1 rough coverage proxy from triangle growth while capturing.
-    private(set) var coverageScore: Double = 0
-
-#if canImport(ARKit)
-    weak var arView: ARView?
-    private var sessionDelegateBox: ARSessionDelegateBox?
-    private var peakTriangles: Int = 0
-#endif
-
-    var isSupported: Bool {
-        DeviceInfo.supportsLiDAR
-    }
-
-    var isTrackingNormal: Bool {
-        trackingQuality == .normal
-    }
+    /// Estimator input only. This proxy does not measure the fraction of the wall scanned.
+    var coverageScore: Double { min(1, Double(triangleCount) / 8_000) }
 
 #if canImport(ARKit)
+    @ObservationIgnored private weak var arView: ARView?
+    @ObservationIgnored private var sessionDelegateBox: ARSessionDelegateBox?
+
     func attach(arView: ARView) {
         self.arView = arView
-        let box = ARSessionDelegateBox(owner: self)
-        sessionDelegateBox = box
-        arView.session.delegate = box
     }
 
-    func start() {
-        lastError = nil
-        guard isSupported else {
-            lastError = String(localized: "scan.no_lidar.message")
+    func start(onFailure: @escaping (String) -> Void) {
+        guard DeviceInfo.supportsLiDAR else {
+            onFailure(String(localized: "scan.no_lidar.message"))
             return
         }
         guard let arView else {
-            lastError = "AR view missing"
+            onFailure(String(localized: "scan.error.camera"))
             return
         }
 
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = [.vertical, .horizontal]
         config.environmentTexturing = .automatic
-        guard ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) else {
-            lastError = String(localized: "scan.no_lidar.message")
-            return
-        }
         config.sceneReconstruction = .mesh
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
             config.frameSemantics.insert(.sceneDepth)
         }
 
-        arView.debugOptions.insert(.showSceneUnderstanding)
+        let box = ARSessionDelegateBox(onFailure: onFailure)
+        sessionDelegateBox = box
+        arView.session.delegate = box
         arView.environment.sceneUnderstanding.options.insert(.occlusion)
         arView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
         isRunning = true
-        peakTriangles = 0
-        coverageScore = 0
-        refreshMeshStats()
-    }
-
-    func pause() {
-        arView?.session.pause()
-        isRunning = false
     }
 
     func stop() {
+        arView?.session.delegate = nil
+        sessionDelegateBox = nil
         arView?.session.pause()
         isRunning = false
         triangleCount = 0
-        meshVertexCount = 0
-        coverageScore = 0
-        trackingQuality = .unknown
+        isTrackingNormal = false
+        trackingHint = nil
     }
 
-    /// Raycast from a view point onto mesh / vertical geometry.
-    func raycastWorldPosition(at viewPoint: CGPoint) -> SIMD3<Float>? {
-        guard let arView else { return nil }
+    /// Use the center reticle for the accessible mark button, or the actual tap location.
+    func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? {
+        guard let arView, isRunning else { return nil }
+        let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
 
         let geometryHits = arView.raycast(
-            from: viewPoint,
+            from: point,
             allowing: .existingPlaneGeometry,
-            alignment: .any
+            alignment: .vertical
         )
         if let hit = geometryHits.first {
             return hit.worldTransform.translation
         }
 
         let estimated = arView.raycast(
-            from: viewPoint,
+            from: point,
             allowing: .estimatedPlane,
             alignment: .vertical
         )
-        if let hit = estimated.first {
-            return hit.worldTransform.translation
-        }
-
-        if let query = arView.makeRaycastQuery(
-            from: viewPoint,
-            allowing: .existingPlaneGeometry,
-            alignment: .vertical
-        ) {
-            if let hit = arView.session.raycast(query).first {
-                return hit.worldTransform.translation
-            }
-        }
-        return nil
+        return estimated.first?.worldTransform.translation
     }
 
     @discardableResult
@@ -147,41 +104,35 @@ final class ARScanController {
             triangles += extracted.triangles
         }
 
-        meshVertexCount = vertices.count
         triangleCount = triangles
-        peakTriangles = max(peakTriangles, triangles)
-        coverageScore = min(1, Double(triangles) / 8_000)
         return (vertices, triangles)
     }
 
+    /// Sample telemetry at UI cadence. Transform mesh vertices only once, at finish.
     func refreshMeshStats() {
-        _ = collectMeshVertices()
-    }
-
-    fileprivate func handleFrame(_ frame: ARFrame) {
+        guard let frame = arView?.session.currentFrame else {
+            isTrackingNormal = false
+            trackingHint = String(localized: "scan.tracking.initializing")
+            triangleCount = 0
+            return
+        }
         switch frame.camera.trackingState {
         case .normal:
-            trackingQuality = .normal
-        case .notAvailable:
-            trackingQuality = .limited("notAvailable")
-        case .limited(let reason):
-            trackingQuality = .limited(String(describing: reason))
-        @unknown default:
-            trackingQuality = .unknown
+            trackingHint = nil
+        case .limited(.excessiveMotion):
+            trackingHint = String(localized: "scan.tracking.motion")
+        case .limited(.insufficientFeatures):
+            trackingHint = String(localized: "scan.tracking.features")
+        default:
+            trackingHint = String(localized: "scan.tracking.initializing")
         }
+        isTrackingNormal = trackingHint == nil
 
-        let meshAnchors = frame.anchors.compactMap { $0 as? ARMeshAnchor }
         var tris = 0
-        for anchor in meshAnchors {
+        for case let anchor as ARMeshAnchor in frame.anchors {
             tris += anchor.geometry.faces.count
         }
         triangleCount = tris
-        peakTriangles = max(peakTriangles, tris)
-        coverageScore = min(1, Double(tris) / 8_000)
-    }
-
-    fileprivate func setSessionError(_ message: String) {
-        lastError = message
     }
 
     private static func extractVertices(from anchor: ARMeshAnchor) -> (vertices: [SIMD3<Float>], triangles: Int) {
@@ -208,13 +159,12 @@ final class ARScanController {
         return SIMD3(pointer[0], pointer[1], pointer[2])
     }
 #else
-    func start() {
-        lastError = String(localized: "scan.no_lidar.message")
+    func start(onFailure: @escaping (String) -> Void) {
+        onFailure(String(localized: "scan.no_lidar.message"))
     }
 
-    func pause() {}
     func stop() {}
-    func raycastWorldPosition(at viewPoint: CGPoint) -> SIMD3<Float>? { nil }
+    func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? { nil }
     @discardableResult
     func collectMeshVertices() -> (vertices: [SIMD3<Float>], triangleCount: Int) { ([], 0) }
     func refreshMeshStats() {}
@@ -223,22 +173,23 @@ final class ARScanController {
 
 #if canImport(ARKit)
 private final class ARSessionDelegateBox: NSObject, ARSessionDelegate {
-    weak var owner: ARScanController?
+    private let onFailure: (String) -> Void
 
-    init(owner: ARScanController) {
-        self.owner = owner
+    init(onFailure: @escaping (String) -> Void) {
+        self.onFailure = onFailure
     }
 
-    func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        Task { @MainActor in
-            owner?.handleFrame(frame)
-        }
+    func sessionWasInterrupted(_ session: ARSession) {
+        report(String(localized: "scan.error.interrupted"))
     }
 
     func session(_ session: ARSession, didFailWithError error: Error) {
-        Task { @MainActor in
-            owner?.setSessionError(error.localizedDescription)
-        }
+        report(String(localized: "scan.error.camera"))
+    }
+
+    private func report(_ message: String) {
+        // A stopped or retried scan releases its delegate; ignore queued failures from it.
+        Task { @MainActor [weak self] in self?.onFailure(message) }
     }
 }
 

@@ -6,124 +6,172 @@ struct RoomDetailView: View {
 
     @Environment(ProjectStore.self) private var store
     @State private var showNewWall = false
+    @State private var showEditRoom = false
     @State private var wallToScan: Wall?
     @State private var showExport = false
-
-    private var room: Room? {
-        store.room(projectId: projectId, roomId: roomId)
-    }
+    @State private var scanID: UUID?
+    @State private var selectedWall: UUID?
 
     var body: some View {
-        Group {
-            if let room {
-                content(room)
-            } else {
-                ContentUnavailableView(String(localized: "common.error"), systemImage: "exclamationmark.triangle")
+        if let project = store.project(id: projectId),
+           let room = project.rooms.first(where: { $0.id == roomId }) {
+            content(room, in: project)
+        } else {
+            ContentUnavailableView("common.error", systemImage: "exclamationmark.triangle")
+        }
+    }
+
+    private func content(_ room: Room, in project: Project) -> some View {
+        let progress = WorkspaceProgress([room])
+        return List {
+            Section {
+                WorkspacePanel(context: project.name, symbol: "folder",
+                               title: room.name,
+                               detail: room.walls.isEmpty ? String(localized: "rooms.first_scan") : room.floorLevel,
+                               progress: progress)
+                    .workspaceHeader()
             }
+            Section("walls.title") {
+                ForEach(room.walls) { wall in
+                    NavigationLink {
+                        WallDetailView(projectId: projectId, roomId: roomId, wallId: wall.id)
+                    } label: {
+                        WallRowView(wall: wall)
+                    }
+                    .workspaceDelete("walls.delete", name: wall.label, message: "rooms.delete_wall.warning") {
+                        store.deleteWall(projectId: projectId, roomId: roomId, wallId: wall.id)
+                    }
+                }
+                if !room.walls.isEmpty && room.walls.allSatisfy(\.isScanned) {
+                    Button { scanNewWall(in: room) } label: {
+                        Label("rooms.scan_new", systemImage: "camera.viewfinder").frame(minHeight: 44)
+                    }
+                }
+                Button { showNewWall = true } label: {
+                    Label("rooms.plan_wall", systemImage: "plus").frame(minHeight: 44)
+                }
+            }
+            if let notes = room.notes {
+                Section { Label(notes, systemImage: "note.text").font(.subheadline) }
+            }
+        }
+        .fieldBackground()
+        .navigationTitle("rooms.room")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { showEditRoom = true } label: { Label("rooms.edit", systemImage: "pencil") }
+                Button { showExport = true } label: { Label("results.export", systemImage: "square.and.arrow.up") }
+                    .disabled(!progress.canExport)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { nextAction(room) }
+        .navigationDestination(item: $selectedWall) { id in
+            WallDetailView(projectId: projectId, roomId: roomId, wallId: id)
+        }
+        .sheet(isPresented: $showEditRoom) { RoomEditorView(projectId: projectId, mode: .edit(room)) }
+        .sheet(isPresented: $showNewWall) {
+            WallEditorView(projectId: projectId, roomId: roomId, mode: .create)
+        }
+        .fullScreenCover(item: $wallToScan, onDismiss: openScanResult) { wall in
+            ScanFlowView(projectId: projectId, roomId: roomId, wallId: wall.id)
+        }
+        .sheet(isPresented: $showExport) {
+            ExportSheetView(project: project, roomId: roomId)
         }
     }
 
     @ViewBuilder
-    private func content(_ room: Room) -> some View {
-        Group {
-            if room.walls.isEmpty {
-                ContentUnavailableView {
-                    Label(String(localized: "walls.empty.title"), systemImage: "square.dashed")
-                } description: {
-                    Text("walls.empty.subtitle")
-                } actions: {
-                    Button(String(localized: "walls.scan")) { startScanFlow(room: room) }
-                        .buttonStyle(.borderedProminent)
-                    Button(String(localized: "walls.new")) { showNewWall = true }
-                }
-            } else {
-                List {
-                    ForEach(room.walls) { wall in
-                        NavigationLink {
-                            WallDetailView(projectId: projectId, roomId: roomId, wallId: wall.id)
-                        } label: {
-                            WallRowView(wall: wall)
-                        }
-                    }
-                    .onDelete { offsets in
-                        for index in offsets {
-                            store.deleteWall(
-                                projectId: projectId,
-                                roomId: roomId,
-                                wallId: room.walls[index].id
-                            )
-                        }
-                    }
-                }
+    private func nextAction(_ room: Room) -> some View {
+        if room.walls.isEmpty {
+            WorkspaceAction(title: "walls.scan", symbol: "camera.viewfinder") {
+                scanNewWall(in: room)
             }
-        }
-        .navigationTitle(room.name)
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    startScanFlow(room: room)
-                } label: {
-                    Label(String(localized: "walls.scan"), systemImage: "camera.viewfinder")
-                }
-                Button {
-                    showNewWall = true
-                } label: {
-                    Label(String(localized: "walls.new"), systemImage: "plus")
-                }
+        } else if let pending = room.walls.first(where: { !$0.isScanned }) {
+            WorkspaceAction(title: "walls.scan", symbol: "camera.viewfinder", target: pending.label) {
+                scan(pending)
             }
-            ToolbarItem(placement: .secondaryAction) {
-                Button(String(localized: "results.export")) { showExport = true }
-                    .disabled(room.walls.filter(\.isScanned).isEmpty)
+        } else if let check = room.walls.first(where: { !$0.hasCompleteDimensions })
+                    ?? room.walls.first(where: \.needsReview) {
+            WorkspaceAction(title: "rooms.review_wall", symbol: "checklist", target: check.label) {
+                selectedWall = check.id
             }
-        }
-        .sheet(isPresented: $showNewWall) {
-            WallEditorView(projectId: projectId, roomId: roomId, mode: .create)
-        }
-        .fullScreenCover(item: $wallToScan) { wall in
-            ScanFlowView(projectId: projectId, roomId: roomId, wallId: wall.id)
-        }
-        .sheet(isPresented: $showExport) {
-            if let project = store.project(id: projectId) {
-                ExportSheetView(project: project, roomId: roomId)
-            }
+        } else {
+            WorkspaceAction(title: "rooms.export", symbol: "square.and.arrow.up") { showExport = true }
         }
     }
 
-    private func startScanFlow(room: Room) {
-        if let existing = room.walls.first(where: { !$0.isScanned }) {
-            wallToScan = existing
-            return
+    private func scanNewWall(in room: Room) {
+        let label = WallEditorView.suggestedLabel(for: .fullWall, walls: room.walls)
+        if let wall = store.addWall(projectId: projectId, roomId: roomId, label: label) {
+            scan(wall)
         }
-        let label = String(localized: "walls.placeholder")
-        if let wall = store.addWall(projectId: projectId, roomId: roomId, label: "\(label) \(room.walls.count + 1)") {
-            wallToScan = wall
+    }
+
+    private func scan(_ wall: Wall) {
+        scanID = wall.id
+        wallToScan = wall
+    }
+
+    private func openScanResult() {
+        defer { scanID = nil }
+        if let scanID, store.wall(projectId: projectId, roomId: roomId, wallId: scanID)?.isScanned == true {
+            selectedWall = scanID
         }
     }
 }
 
 private struct WallRowView: View {
     let wall: Wall
-    private let formatter = MeasurementFormatterUtil.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(wall.label).font(.headline)
-                Spacer()
-                Text(LocalizedStringKey(wall.kind.localizationKey))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 6) {
+            Text(LocalizedStringKey(wall.kind.localizationKey)).font(.caption).foregroundStyle(.secondary)
+            Text(wall.label).font(.headline)
             if wall.isScanned {
-                Text("\(formatter.dimension(wall.width)) × \(formatter.dimension(wall.height))")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                reading("walls.width", wall.width)
+                reading("walls.height", wall.height)
+                reading("walls.depth", wall.depth)
+                if wall.needsReview {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(Field.caption).foregroundStyle(Field.amber)
+                }
             } else {
-                Text("walls.not_scanned")
-                    .font(.subheadline)
-                    .foregroundStyle(.tertiary)
+                Label("walls.not_scanned", systemImage: "viewfinder")
+                    .font(Field.caption).foregroundStyle(Field.accent)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var warning: String {
+        var parts: [String] = []
+        if wall.isDemo { parts.append(String(localized: "rooms.demo")) }
+        if wall.hasManualEdits { parts.append(String(localized: "rooms.manual")) }
+        if !wall.hasCompleteDimensions { parts.append(String(localized: "rooms.partial")) }
+        parts.append(String(localized: "rooms.check"))
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func reading(_ label: LocalizedStringKey, _ dimension: DimensionMm) -> some View {
+        if dimension.isMeasured {
+            let value = MeasurementFormatterUtil.shared.dimension(dimension)
+            let confidence = String(format: String(localized: "rooms.confidence"), dimension.confidenceLabel)
+            VStack(alignment: .leading, spacing: 2) {
+                ViewThatFits(in: .horizontal) {
+                    HStack { Text(label); Text(value).bold() }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading) {
+                        Text(label)
+                        Text(value).bold()
+                    }
+                }
+                .font(.subheadline.monospacedDigit())
+                Text([dimension.sourceLabel, confidence].joined(separator: " · "))
+                    .font(.footnote)
+                    .foregroundStyle(dimension.confidence == .low ? Field.amber : Color.secondary)
+            }
+        }
     }
 }

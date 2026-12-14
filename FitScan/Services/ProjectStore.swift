@@ -6,6 +6,7 @@ import Observation
 final class ProjectStore {
     private(set) var projects: [Project] = []
     private(set) var isLoaded = false
+    private(set) var loadFailed = false
     private(set) var lastError: String?
 
     private let fileURL: URL
@@ -34,24 +35,27 @@ final class ProjectStore {
 
     func load() {
         lastError = nil
+        loadFailed = false
         defer { isLoaded = true }
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            projects = []
-            persist()
-            return
-        }
         do {
             let data = try Data(contentsOf: fileURL)
             let doc = try decoder.decode(ProjectStoreDocument.self, from: data)
+            guard doc.schemaVersion == ProjectStoreDocument.currentSchemaVersion else {
+                throw CocoaError(.fileReadUnknown)
+            }
             projects = doc.projects.sorted { $0.updatedAt > $1.updatedAt }
-        } catch {
-            lastError = error.localizedDescription
+        } catch CocoaError.fileReadNoSuchFile {
             projects = []
+        } catch {
+            loadFailed = true
+            lastError = error.localizedDescription
         }
     }
 
     @discardableResult
     func persist() -> Bool {
+        // Never replace an unreadable or newer document with an empty workspace.
+        guard !loadFailed else { return false }
         do {
             let doc = ProjectStoreDocument(
                 schemaVersion: ProjectStoreDocument.currentSchemaVersion,
@@ -199,27 +203,19 @@ final class ProjectStore {
     /// Demo hierarchy for Simulator / offline UX testing.
     @discardableResult
     func seedDemoProject() -> Project {
-        var project = createProject(
-            name: "דירת לדוגמה — תל אביב",
-            clientName: "לקוח לדוגמה",
-            address: "רחוב המייסדים 1",
-            notes: "פרויקט בדיקה offline — סרוק עם תרחיש מדומה"
+        var project = Project(
+            name: String(localized: "demo.name"),
+            clientName: String(localized: "demo.client"),
+            notes: String(localized: "demo.note")
         )
-        guard let room = addRoom(projectId: project.id, name: "חדר הורים", notes: nil),
-              let wall = addWall(
-                projectId: project.id,
-                roomId: room.id,
-                label: "נישה שמאל",
-                kind: .niche
-              )
-        else {
-            return project
-        }
-
-        var scanned = wall
-        scanned.applyScanResult(MockScanScenario.nicheWithSkirting.makeResult(duration: 16))
-        updateWall(projectId: project.id, wall: scanned)
-        return self.project(id: project.id) ?? project
+        var room = Room(projectId: project.id, name: String(localized: "rooms.placeholder"))
+        var wall = Wall(roomId: room.id, label: String(localized: "demo.wall"), kind: .niche)
+        wall.applyScanResult(MockScanScenario.nicheWithSkirting.makeResult(duration: 16))
+        room.walls = [wall]
+        project.rooms = [room]
+        projects.insert(project, at: 0)
+        persist()
+        return project
     }
 
     private static func nilIfEmpty(_ value: String?) -> String? {

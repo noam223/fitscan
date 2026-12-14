@@ -10,6 +10,20 @@ struct ScanResult: Equatable {
     var capture: CaptureMetadata
     var isMock: Bool
 
+    init(width: DimensionMm, height: DimensionMm, depth: DimensionMm,
+         profileSamples: [ProfileSample], skirting: SkirtingInfo,
+         capture: CaptureMetadata, isMock: Bool) {
+        let source: DimensionSource = isMock ? .demo : .lidar
+        self.width = width.attributed(to: source)
+        self.height = height.attributed(to: source)
+        self.depth = depth.attributed(to: source)
+        self.profileSamples = profileSamples
+        self.skirting = skirting
+        if skirting.present { self.skirting.source = source }
+        self.capture = capture
+        self.isMock = isMock
+    }
+
     static func mockDemo() -> ScanResult {
         let widthMm = 1802
         let heightMm = 2405

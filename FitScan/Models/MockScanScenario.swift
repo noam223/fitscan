@@ -19,7 +19,7 @@ enum MockScanScenario: String, CaseIterable, Identifiable {
             let widthMm = 3120
             let heightMm = 2550
             let samples: [ProfileSample] = stride(from: 0, through: widthMm, by: 250).map { x in
-                ProfileSample(xMm: Double(x), deviationMm: Double.random(in: -1.2...1.2), heightMm: 1400)
+                ProfileSample(xMm: Double(x), deviationMm: sin(Double(x) / 460), heightMm: 1400)
             }
             return ScanResult(
                 width: DimensionMm(valueMm: widthMm, uncertaintyMm: 3, confidence: .high),

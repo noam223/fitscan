@@ -53,12 +53,12 @@ struct DimensionEstimator {
 
         return ScanResult(
             width: DimensionMm(valueMm: widthMm, uncertaintyMm: widthUncertainty, confidence: confidence),
-            height: DimensionMm(valueMm: heightMm, uncertaintyMm: heightUncertainty, confidence: confidence),
+            height: DimensionMm(valueMm: heightMm, uncertaintyMm: heightUncertainty, confidence: self.confidence(for: heightUncertainty)),
             depth: .empty,
             profileSamples: samples,
             skirting: .none,
             capture: .current(duration: duration, triangles: nil),
-            isMock: false
+            isMock: true
         )
     }
 
@@ -114,22 +114,17 @@ struct DimensionEstimator {
         )
         let conf = confidence(for: uncertainty)
 
-        let midHeight = analysis.samples.map(\.heightMm).sorted()
-        let targetH = midHeight[midHeight.count / 2]
-        let chartSamples = analysis.samples
-            .filter { abs($0.heightMm - targetH) < 80 }
-            .sorted { $0.xMm < $1.xMm }
-        let profileForUI = chartSamples.isEmpty ? analysis.samples : chartSamples
+        let heightUncertainty = uncertainty + 1
 
         let result = ScanResult(
             width: DimensionMm(valueMm: widthMm, uncertaintyMm: uncertainty, confidence: conf),
             height: DimensionMm(
                 valueMm: heightMm,
-                uncertaintyMm: min(15, uncertainty + 1),
-                confidence: conf
+                uncertaintyMm: heightUncertainty,
+                confidence: confidence(for: heightUncertainty)
             ),
             depth: .empty,
-            profileSamples: profileForUI,
+            profileSamples: analysis.samples,
             skirting: input.skirting,
             capture: .current(duration: input.durationSeconds, triangles: input.triangleCount),
             isMock: false

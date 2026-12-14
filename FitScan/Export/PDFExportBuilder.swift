@@ -1,166 +1,146 @@
-import Foundation
 import UIKit
 
 enum PDFExportBuilder {
     static func build(project: Project, roomId: UUID? = nil, wallId: UUID? = nil) throws -> Data {
-        let rooms: [Room]
-        if let roomId {
-            rooms = project.rooms.filter { $0.id == roomId }
-        } else {
-            rooms = project.rooms
-        }
-
-        let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842) // A4 points
-        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
-
+        let scope = ExportScope(project: project, roomId: roomId, wallId: wallId, measuredOnly: true)
+        guard !scope.rooms.isEmpty else { throw ExportError.noMeasurements }
+        let page = ReportPage()
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
         return renderer.pdfData { context in
-            for room in rooms {
-                let walls = room.walls.filter { wall in
-                    if let wallId { return wall.id == wallId }
-                    return wall.isScanned
-                }
-                if walls.isEmpty {
-                    context.beginPage()
-                    drawHeader(project: project, room: room, in: pageRect)
-                    drawLine("אין קירות שנסרקו", at: CGPoint(x: 40, y: 120), font: .systemFont(ofSize: 14))
-                    continue
-                }
-                for wall in walls {
-                    context.beginPage()
-                    drawWallPage(project: project, room: room, wall: wall, in: pageRect)
+            var number = 0
+            for room in scope.rooms {
+                for wall in room.walls {
+                    let plot = ProfilePlot(wall.profileSamples)
+                    // Three sampled heights fit on A4. Keep any additional heights on continuation pages.
+                    for start in stride(from: 0, to: max(1, plot.bands.count), by: 3) {
+                        number += 1
+                        context.beginPage()
+                        page.draw(project: project, room: room, wall: wall, number: number, plot: plot, start: start)
+                    }
                 }
             }
         }
     }
+}
 
-    private static func drawWallPage(project: Project, room: Room, wall: Wall, in rect: CGRect) {
-        drawHeader(project: project, room: room, in: rect)
-        var y: CGFloat = 110
+enum ExportError: LocalizedError {
+    case noMeasurements
+    var errorDescription: String? { String(localized: "report.empty") }
+}
 
-        drawLine(wall.label, at: CGPoint(x: 40, y: y), font: .boldSystemFont(ofSize: 20))
-        y += 28
-        drawLine(kindLabel(wall.kind), at: CGPoint(x: 40, y: y), font: .systemFont(ofSize: 13), color: .darkGray)
-        y += 36
+/// Fixed ink colors keep the page legible on white paper even in system dark mode.
+private struct ReportPage {
+    private let ink = UIColor(red: 0.055, green: 0.112, blue: 0.135, alpha: 1)
+    private let teal = UIColor(red: 0, green: 0.41, blue: 0.385, alpha: 1)
+    private let amber = UIColor(red: 0.55, green: 0.29, blue: 0.01, alpha: 1)
+    private let rule = UIColor(white: 0.84, alpha: 1)
+    private let rtl = Bundle.main.preferredLocalizations.first?.hasPrefix("he") == true
+    private let formatter = MeasurementFormatterUtil.shared
 
-        let formatter = MeasurementFormatterUtil.shared
-        drawLine("רוחב: \(formatter.dimension(wall.width))", at: CGPoint(x: 40, y: y), font: .systemFont(ofSize: 16))
-        y += 24
-        drawLine("גובה: \(formatter.dimension(wall.height))", at: CGPoint(x: 40, y: y), font: .systemFont(ofSize: 16))
-        y += 24
-        if wall.depth.isMeasured {
-            drawLine("עומק: \(formatter.dimension(wall.depth))", at: CGPoint(x: 40, y: y), font: .systemFont(ofSize: 16))
-            y += 24
+    func draw(project: Project, room: Room, wall: Wall, number: Int, plot: ProfilePlot, start: Int) {
+        ink.setFill()
+        UIRectFill(CGRect(x: 0, y: 0, width: 595, height: 84))
+        text("FitScan", y: 23, width: 180, size: 26, color: .white, bold: true)
+        text(String(localized: "report.title"), x: 230, y: 30, width: 295, size: 16, color: .white, end: true)
+        text("\(project.name)   /   \(room.name)", y: 101, size: 13, color: teal, bold: true)
+        text(wall.label, y: 123, size: 22, bold: true)
+        let kind = String(localized: String.LocalizationValue(wall.kind.localizationKey))
+        text("\(kind)   ·   \(DateFormatters.medium.string(from: wall.capture?.capturedAt ?? wall.updatedAt))",
+             y: 155, size: 12)
+        if wall.isDemo {
+            text(String(localized: "demo.note"), y: 178, size: 13, color: amber, bold: true)
+        } else if wall.needsReview {
+            text(String(localized: "results.review"), y: 178, size: 13, color: amber, bold: true)
         }
-
-        y += 16
-        drawLine("ביטחון: \(confidenceLabel(wall.width.confidence))", at: CGPoint(x: 40, y: y), font: .systemFont(ofSize: 14))
-        y += 28
-
-        if wall.skirting.present {
-            drawLine("פאנל קיר — נשאר במקום", at: CGPoint(x: 40, y: y), font: .boldSystemFont(ofSize: 14))
-            y += 22
-            if let h = wall.skirting.heightMm {
-                drawLine("גובה: \(formatter.formatMm(h))", at: CGPoint(x: 56, y: y), font: .systemFont(ofSize: 13))
-                y += 20
+        reading(String(localized: "walls.width"), wall.width, y: 206)
+        reading(String(localized: "walls.height"), wall.height, y: 252)
+        if wall.depth.isMeasured { reading(String(localized: "walls.depth"), wall.depth, y: 298) }
+        skirting(wall.skirting)
+        if let sentence = wall.profileSummarySentence {
+            text(String(localized: "walls.profile"), y: 443, size: 16, color: teal, bold: true)
+            text(sentence, y: 466, size: 12)
+            for (index, band) in plot.bands.dropFirst(start).prefix(3).enumerated() {
+                drawBand(band, plot: plot, y: 491 + CGFloat(index) * 77)
             }
-            if let t = wall.skirting.thicknessMm {
-                drawLine("עובי: \(formatter.formatMm(t))", at: CGPoint(x: 56, y: y), font: .systemFont(ofSize: 13))
-                y += 20
-            }
-            if let c = wall.skirting.clearanceHintMm {
-                drawLine("פינוי: \(formatter.formatMm(c))", at: CGPoint(x: 56, y: y), font: .systemFont(ofSize: 13))
-                y += 20
+            text(String(localized: "walls.profile.help"), y: 728, size: 10)
+            if wall.hasManualEdits {
+                text(String(localized: "results.profile.note"), y: 750, size: 11, color: amber)
             }
         }
-
-        if !wall.profileSamples.isEmpty {
-            y += 20
-            drawLine("פרופיל קיר (סטייה ממ״מ)", at: CGPoint(x: 40, y: y), font: .boldSystemFont(ofSize: 14))
-            y += 16
-            let chartRect = CGRect(x: 40, y: y, width: rect.width - 80, height: 100)
-            drawProfile(wall.profileSamples, in: chartRect)
-            y += 120
-        }
-
-        drawLine(
-            "FitScan — מידות עם ±. לא לטעון דיוק מעבר לערך המדווח.",
-            at: CGPoint(x: 40, y: rect.height - 48),
-            font: .systemFont(ofSize: 10),
-            color: .gray
-        )
+        divider(785)
+        text(String(localized: "report.footer"), y: 799, width: 465, size: 11)
+        text(String(number), x: 475, y: 797, width: 50, size: 13, color: teal, bold: true, end: true)
     }
 
-    private static func drawHeader(project: Project, room: Room, in rect: CGRect) {
-        drawLine("FitScan", at: CGPoint(x: 40, y: 40), font: .boldSystemFont(ofSize: 22))
-        drawLine(project.name, at: CGPoint(x: 40, y: 68), font: .systemFont(ofSize: 14))
-        drawLine(room.name, at: CGPoint(x: 40, y: 88), font: .systemFont(ofSize: 13), color: .darkGray)
-        let date = DateFormatters.medium.string(from: Date())
-        drawLine(date, at: CGPoint(x: rect.width - 200, y: 40), font: .systemFont(ofSize: 11), color: .gray)
+    private func reading(_ name: String, _ dimension: DimensionMm, y: CGFloat) {
+        divider(y)
+        text(name, y: y + 12, width: 84, size: 14, bold: true)
+        text(formatter.dimension(dimension), x: 90, y: y + 10, width: 255, size: 17, bold: true)
+        guard dimension.isMeasured else { return }
+        let quality = "\(String(localized: "walls.confidence")): \(dimension.confidenceLabel)"
+        text(quality, x: 348, y: y + 5, width: 177, size: 12,
+             color: dimension.confidence == .low ? amber : teal, bold: true, end: true)
+        text(dimension.sourceLabel, x: 348, y: y + 23, width: 177, size: 11, end: true)
     }
 
-    private static func drawProfile(_ samples: [ProfileSample], in rect: CGRect) {
-        let sorted = samples.sorted { $0.xMm < $1.xMm }
-        guard let maxX = sorted.map(\.xMm).max(), maxX > 0 else { return }
-        let maxDev = max(
-            abs(sorted.map(\.deviationMm).max() ?? 1),
-            abs(sorted.map(\.deviationMm).min() ?? 1),
-            1
-        )
+    private func skirting(_ info: SkirtingInfo) {
+        divider(344)
+        text(String(localized: "walls.skirting"), y: 354, size: 16, color: teal, bold: true)
+        guard info.present else {
+            text(String(localized: "results.skirting.absent"), y: 380, size: 13)
+            return
+        }
+        text(info.source?.label ?? String(localized: "source.unknown"), x: 310, y: 354, width: 215, size: 12, end: true)
+        let fields = [(String(localized: "walls.skirting.height"), info.heightMm),
+                      (String(localized: "walls.skirting.thickness"), info.thicknessMm),
+                      (String(localized: "walls.skirting.clearance"), info.clearanceHintMm)]
+        for (index, entry) in fields.enumerated() {
+            let value = entry.1.map(formatter.formatMm) ?? String(localized: "results.missing")
+            text("\(entry.0): \(value)", x: CGFloat(index) * 175, y: 382, width: 171, size: 12, bold: index == 2)
+        }
+        text(String(localized: "results.skirting.hint"), y: 408, size: 11, color: amber)
+    }
 
-        UIColor.systemGray5.setFill()
-        UIBezierPath(roundedRect: rect, cornerRadius: 6).fill()
-
-        let midY = rect.midY
+    private func drawBand(_ band: ProfilePlot.Band, plot: ProfilePlot, y: CGFloat) {
+        let height = formatter.formatMm(Int(band.height.rounded()))
+        let span = formatter.formatMm(Int(plot.span.rounded()))
+        let scale = formatter.formatMm(plot.limit)
+        text(String(format: String(localized: "results.band.value"), height), y: y, width: 205, size: 11, bold: true)
+        text("\u{2066}0 … \(span)   |   −\(plot.limit) … +\(scale)\u{2069}", x: 205, y: y, width: 320, size: 11, end: true)
+        let rect = CGRect(x: 38, y: y + 20, width: 519, height: 44)
         let zero = UIBezierPath()
-        zero.move(to: CGPoint(x: rect.minX + 8, y: midY))
-        zero.addLine(to: CGPoint(x: rect.maxX - 8, y: midY))
+        zero.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        zero.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        zero.setLineDash([4, 4], count: 2, phase: 0)
         UIColor.gray.setStroke()
-        zero.lineWidth = 1
-        zero.setLineDash([4, 3], count: 2, phase: 0)
         zero.stroke()
-
-        let path = UIBezierPath()
-        for (index, sample) in sorted.enumerated() {
-            let x = rect.minX + 8 + CGFloat(sample.xMm / maxX) * (rect.width - 16)
-            let y = midY - CGFloat(sample.deviationMm / maxDev) * (rect.height * 0.35)
-            if index == 0 {
-                path.move(to: CGPoint(x: x, y: y))
-            } else {
-                path.addLine(to: CGPoint(x: x, y: y))
-            }
+        let curve = UIBezierPath()
+        teal.setFill()
+        for (i, sample) in band.samples.enumerated() {
+            let p = plot.point(sample, in: rect)
+            if i == 0 { curve.move(to: p) } else { curve.addLine(to: p) }
+            UIBezierPath(ovalIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)).fill()
         }
-        UIColor(red: 0.12, green: 0.42, blue: 0.22, alpha: 1).setStroke()
-        path.lineWidth = 2
-        path.stroke()
+        teal.setStroke()
+        curve.lineWidth = 1.5
+        curve.stroke()
     }
 
-    private static func drawLine(
-        _ text: String,
-        at point: CGPoint,
-        font: UIFont,
-        color: UIColor = .black
-    ) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color
-        ]
-        (text as NSString).draw(at: point, withAttributes: attrs)
+    private func divider(_ y: CGFloat) {
+        rule.setFill()
+        UIRectFill(CGRect(x: 35, y: y, width: 525, height: 0.6))
     }
 
-    private static func kindLabel(_ kind: WallKind) -> String {
-        switch kind {
-        case .fullWall: return "קיר מלא"
-        case .niche: return "נישה"
-        case .opening: return "פתח"
-        case .custom: return "מותאם"
-        }
-    }
-
-    private static func confidenceLabel(_ confidence: Confidence) -> String {
-        switch confidence {
-        case .low: return "נמוך"
-        case .medium: return "בינוני"
-        case .high: return "גבוה"
-        }
+    private func text(_ value: String, x: CGFloat = 0, y: CGFloat, width: CGFloat = 525,
+                      size: CGFloat, color: UIColor? = nil, bold: Bool = false, end: Bool = false) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = rtl != end ? .right : .left
+        paragraph.baseWritingDirection = rtl ? .rightToLeft : .leftToRight
+        paragraph.lineBreakMode = .byTruncatingTail
+        let font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: bold ? .semibold : .regular)
+        let bounds = CGRect(x: rtl ? 560 - x - width : 35 + x, y: y, width: width, height: ceil(font.lineHeight) + 2)
+        (value as NSString).draw(in: bounds, withAttributes: [
+            .font: font, .paragraphStyle: paragraph, .foregroundColor: color ?? ink
+        ])
     }
 }

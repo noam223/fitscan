@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import simd
@@ -15,7 +16,6 @@ enum ScanPhase: Equatable {
 enum EdgeMarkStep: Equatable {
     case needLeft
     case needRight
-    case complete
 }
 
 /// Coordinates a wall scan. On Simulator / devices without LiDAR, produces mock results.
@@ -23,148 +23,135 @@ enum EdgeMarkStep: Equatable {
 @MainActor
 final class ScanSession {
     private(set) var phase: ScanPhase = .idle
-    private(set) var usesMockData: Bool = false
-    private(set) var elapsedSeconds: Double = 0
     private(set) var edgeStep: EdgeMarkStep = .needLeft
-    private(set) var leftHit: SIMD3<Float>?
-    private(set) var rightHit: SIMD3<Float>?
-    private(set) var statusMessage: String?
+    private(set) var missedEdge = false
     var mockScenario: MockScanScenario = .nicheWithSkirting
 
+    let usesMockData = !DeviceInfo.supportsLiDAR
     let arController = ARScanController()
 
-    private let profiler: MeshProfiler
-    private let estimator: DimensionEstimator
+    private let estimator = DimensionEstimator()
+    private var leftHit: SIMD3<Float>?
+    private var rightHit: SIMD3<Float>?
     private var startedAt: Date?
+    @ObservationIgnored private var work: Task<Void, Never>?
 
-    init(
-        profiler: MeshProfiler = MeshProfiler(),
-        estimator: DimensionEstimator = DimensionEstimator()
-    ) {
-        self.profiler = profiler
-        self.estimator = estimator
+    /// The bar tracks the minimum scene mesh for marking, not coverage or accuracy.
+    let meshTarget = 1_200
+
+    var canMarkEdges: Bool {
+        arController.isTrackingNormal && arController.triangleCount >= meshTarget
     }
 
-    var supportsHardwareScan: Bool {
-        DeviceInfo.supportsLiDAR
-    }
-
-    var coverageScore: Double {
-        arController.coverageScore
-    }
-
-    var triangleCount: Int {
-        arController.triangleCount
+    var needsCameraAccess: Bool {
+        !usesMockData && AVCaptureDevice.authorizationStatus(for: .video) == .denied
     }
 
     func start() {
-        usesMockData = !supportsHardwareScan
-        startedAt = Date()
-        elapsedSeconds = 0
-        edgeStep = .needLeft
-        leftHit = nil
-        rightHit = nil
-        statusMessage = nil
+        cancel()
         phase = .coaching
     }
 
     func beginCapture() {
-        statusMessage = nil
+        guard phase == .coaching else { return }
         phase = .capturing
-
-        if usesMockData {
-            Task {
-                try? await Task.sleep(for: .milliseconds(700))
-                guard case .capturing = phase else { return }
+        work = Task {
+            guard !Task.isCancelled else { return }
+            if usesMockData {
+                startedAt = Date()
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
                 phase = .markEdges
-                edgeStep = .needLeft
+                return
             }
-            return
-        }
 
-        arController.start()
-        if let error = arController.lastError {
-            phase = .failed(error)
-            return
-        }
+            let allowed = await AVCaptureDevice.requestAccess(for: .video)
+            guard !Task.isCancelled else { return }
+            guard allowed else {
+                fail(String(localized: "scan.error.permission"))
+                return
+            }
 
-        Task {
-            // Give the user time to walk the wall while mesh builds.
-            for _ in 0..<20 {
-                try? await Task.sleep(for: .milliseconds(400))
-                guard case .capturing = phase else { return }
+            startedAt = Date()
+            arController.start { [weak self] message in self?.fail(message) }
+            var lastReady = Date()
+            while !Task.isCancelled && arController.isRunning {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
                 arController.refreshMeshStats()
-                if arController.triangleCount >= 1_200 && arController.coverageScore >= 0.15 {
-                    break
+                let ready = phase == .markEdges ? arController.isTrackingNormal : canMarkEdges
+                if ready {
+                    lastReady = Date()
+                } else if Date().timeIntervalSince(lastReady) > 30 {
+                    fail(String(localized: "scan.error.insufficient_mesh"))
+                    return
                 }
             }
-            guard case .capturing = phase else { return }
-            phase = .markEdges
-            edgeStep = .needLeft
-            statusMessage = String(localized: "scan.mark_left")
         }
     }
 
-    /// Screen tap during edge marking (device path).
-    func handleTap(at viewPoint: CGPoint) {
-        guard case .markEdges = phase, !usesMockData else { return }
-        guard let world = arController.raycastWorldPosition(at: viewPoint) else {
-            statusMessage = String(localized: "scan.tap_miss")
-            return
-        }
+    func beginMarking() {
+        guard phase == .capturing, canMarkEdges else { return }
+        phase = .markEdges
+    }
 
+    func markEdge(at point: CGPoint? = nil) {
+        guard phase == .markEdges else { return }
+        var hit: SIMD3<Float>?
+        if !usesMockData {
+            guard arController.isTrackingNormal else { return }
+            hit = arController.raycastWorldPosition(at: point)
+            guard hit != nil else {
+                missedEdge = true
+                return
+            }
+        }
+        missedEdge = false
         switch edgeStep {
         case .needLeft:
-            leftHit = world
+            leftHit = hit
             edgeStep = .needRight
-            statusMessage = String(localized: "scan.mark_right")
         case .needRight:
-            rightHit = world
-            edgeStep = .complete
-            statusMessage = nil
-            confirmEdges()
-        case .complete:
-            break
+            rightHit = hit
+            sampleProfile()
         }
     }
 
-    func confirmEdges() {
-        phase = .sampleProfile
-        statusMessage = String(localized: "scan.sample_profile")
+    func resetEdges() {
+        leftHit = nil
+        rightHit = nil
+        edgeStep = .needLeft
+        missedEdge = false
+    }
 
-        Task {
-            try? await Task.sleep(for: .milliseconds(usesMockData ? 700 : 200))
-            guard case .sampleProfile = phase else { return }
+    private func sampleProfile() {
+        work?.cancel()
+        phase = .sampleProfile
+        work = Task {
+            if usesMockData {
+                try? await Task.sleep(for: .milliseconds(700))
+            } else {
+                await Task.yield()
+            }
+            guard !Task.isCancelled else { return }
             finish()
         }
     }
 
-    /// Simulator shortcut: skip taps and finish with mock edges.
-    func confirmMockEdges() {
-        guard usesMockData else { return }
-        leftHit = SIMD3(-0.9, 1.2, -1.5)
-        rightHit = SIMD3(0.9, 1.2, -1.5)
-        edgeStep = .complete
-        confirmEdges()
-    }
-
-    func finish() {
-        if let startedAt {
-            elapsedSeconds = Date().timeIntervalSince(startedAt)
-        }
-
+    private func finish() {
+        let elapsedSeconds = startedAt.map { Date().timeIntervalSince($0) } ?? 0
         if usesMockData {
             let result = mockScenario.makeResult(duration: elapsedSeconds)
             phase = .finished(result)
-            arController.stop()
             return
         }
 
         guard let left = leftHit, let right = rightHit else {
-            phase = .failed(String(localized: String.LocalizationValue(MeasurementFailure.missingEdges.localizationKey)))
+            fail(String(localized: "scan.error.missing_edges"))
             return
         }
 
+        arController.refreshMeshStats()
         let mesh = arController.collectMeshVertices()
         let input = WallEstimateInput(
             vertices: mesh.vertices,
@@ -177,37 +164,27 @@ final class ScanSession {
             skirting: estimateSkirting(vertices: mesh.vertices, left: left, right: right)
         )
 
+        arController.stop()
         switch estimator.estimateWall(input) {
         case .success(let result):
             phase = .finished(result)
         case .failure(let failure):
             phase = .failed(String(localized: String.LocalizationValue(failure.localizationKey)))
         }
-        arController.pause()
     }
 
     func cancel() {
+        work?.cancel()
+        work = nil
         arController.stop()
         phase = .idle
         startedAt = nil
-        elapsedSeconds = 0
-        leftHit = nil
-        rightHit = nil
-        edgeStep = .needLeft
-        statusMessage = nil
+        resetEdges()
     }
 
-    func reset() {
+    private func fail(_ message: String) {
         cancel()
-    }
-
-    func retryAfterFailure() {
-        leftHit = nil
-        rightHit = nil
-        edgeStep = .needLeft
-        statusMessage = nil
-        phase = .coaching
-        arController.stop()
+        phase = .failed(message)
     }
 
     /// Heuristic skirting: look for a forward bump near the floor in the wall strip.

@@ -8,58 +8,60 @@ struct RoomEditorView: View {
 
     let projectId: UUID
     let mode: Mode
+    var onCreate: ((UUID) -> Void)? = nil
 
     @Environment(ProjectStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
     @State private var notes = ""
 
     var body: some View {
-        NavigationStack {
-            Form {
-                TextField(String(localized: "rooms.name"), text: $name)
-                    .textInputAutocapitalization(.words)
-                TextField(String(localized: "rooms.notes"), text: $notes, axis: .vertical)
-                    .lineLimit(2...5)
-            }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "common.cancel")) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "common.save")) { save() }
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let suggestedName = suggestion
+        WorkspaceEditor(title: suggestedName == nil ? "rooms.edit" : "rooms.new",
+                        nameLabel: "rooms.name", name: $name, suggestion: suggestedName, save: save) {
+            Section {
+                Menu {
+                    ForEach(presets, id: \.self) { preset in
+                        Button(preset) { name = preset }
+                    }
+                } label: {
+                    Label("rooms.presets", systemImage: "list.bullet").frame(minHeight: 44)
                 }
             }
-            .onAppear {
-                if case .edit(let room) = mode {
-                    name = room.name
-                    notes = room.notes ?? ""
-                }
+            Section("projects.optional") {
+                TextField("rooms.notes", text: $notes, axis: .vertical).lineLimit(2...5)
+            }
+        }
+        .onAppear {
+            if case .edit(let room) = mode {
+                name = room.name
+                notes = room.notes ?? ""
             }
         }
     }
 
-    private var title: String {
-        switch mode {
-        case .create: String(localized: "rooms.new")
-        case .edit: String(localized: "common.edit")
-        }
+    private var presets: [String] {
+        [String(localized: "rooms.placeholder"), String(localized: "rooms.living"),
+         String(localized: "rooms.kitchen"), String(localized: "rooms.hall")]
     }
 
-    private func save() {
+    private var suggestion: String? {
+        guard case .create = mode else { return nil }
+        let names = store.project(id: projectId)?.rooms.map(\.name) ?? []
+        return WorkspaceNames.next(String(localized: "rooms.room"), among: names)
+    }
+
+    private func save(_ name: String) {
         switch mode {
         case .create:
-            _ = store.addRoom(projectId: projectId, name: name, notes: notes)
+            if let room = store.addRoom(projectId: projectId, name: name, notes: notes) {
+                onCreate?(room.id)
+            }
         case .edit(var room):
-            room.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            room.name = name
             let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
             room.notes = trimmedNotes.isEmpty ? nil : trimmedNotes
             store.updateRoom(room)
         }
-        dismiss()
     }
 }
