@@ -9,6 +9,7 @@ struct WallDetailView: View {
     @State private var showScan = false
     @State private var showEdit = false
     @State private var showOverride = false
+    @State private var showSkirting = false
     @State private var showExport = false
 
     private var wall: Wall? {
@@ -28,6 +29,21 @@ struct WallDetailView: View {
     @ViewBuilder
     private func content(_ wall: Wall) -> some View {
         List {
+            if wall.isScanned {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("\(MeasurementFormatterUtil.shared.dimension(wall.width)) × \(MeasurementFormatterUtil.shared.dimension(wall.height))")
+                            .font(.title2.weight(.semibold).monospacedDigit())
+                        if let sentence = wall.profileSummarySentence {
+                            Text(sentence)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
             Section(String(localized: "results.dimensions")) {
                 DimensionRow(titleKey: "walls.width", dimension: wall.width)
                 DimensionRow(titleKey: "walls.height", dimension: wall.height)
@@ -37,17 +53,31 @@ struct WallDetailView: View {
                 LabeledContent(String(localized: "walls.confidence")) {
                     Text(LocalizedStringKey(wall.width.confidence.localizationKey))
                 }
-            }
-
-            if !wall.profileSamples.isEmpty {
-                Section(String(localized: "walls.profile")) {
-                    ProfileChartView(samples: wall.profileSamples)
-                        .frame(height: 140)
-                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                if !wall.isScanned {
+                    Text("walls.not_scanned")
+                        .foregroundStyle(.secondary)
                 }
             }
 
-            Section(String(localized: "walls.skirting")) {
+            if !wall.profileSamples.isEmpty {
+                Section {
+                    ProfileChartView(samples: wall.profileSamples)
+                        .frame(height: 150)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 8, trailing: 16))
+                    if let maxDev = wall.profileSamples.map({ abs($0.deviationMm) }).max() {
+                        LabeledContent(String(localized: "walls.profile.max_deviation")) {
+                            Text(MeasurementFormatterUtil.shared.formatMm(Int(maxDev.rounded())))
+                                .monospacedDigit()
+                        }
+                    }
+                } header: {
+                    Text("walls.profile")
+                } footer: {
+                    Text("walls.profile.help")
+                }
+            }
+
+            Section {
                 if wall.skirting.present {
                     LabeledContent(String(localized: "walls.skirting.present")) {
                         Image(systemName: "checkmark.circle.fill")
@@ -56,32 +86,44 @@ struct WallDetailView: View {
                     if let h = wall.skirting.heightMm {
                         LabeledContent(String(localized: "walls.skirting.height")) {
                             Text(MeasurementFormatterUtil.shared.formatMm(h))
+                                .monospacedDigit()
                         }
                     }
                     if let t = wall.skirting.thicknessMm {
                         LabeledContent(String(localized: "walls.skirting.thickness")) {
                             Text(MeasurementFormatterUtil.shared.formatMm(t))
+                                .monospacedDigit()
                         }
                     }
                     if let c = wall.skirting.clearanceHintMm {
                         LabeledContent(String(localized: "walls.skirting.clearance")) {
                             Text(MeasurementFormatterUtil.shared.formatMm(c))
+                                .fontWeight(.semibold)
+                                .monospacedDigit()
                         }
                     }
                 } else {
-                    Text(String(localized: "walls.not_scanned"))
+                    Text("walls.skirting.none")
                         .foregroundStyle(.secondary)
                 }
+                Button(String(localized: "walls.skirting.edit")) {
+                    showSkirting = true
+                }
+            } header: {
+                Text("walls.skirting")
             }
 
             if let capture = wall.capture {
-                Section {
-                    LabeledContent("Device", value: capture.deviceModel)
-                    LabeledContent("iOS", value: capture.iosVersion)
+                Section(String(localized: "walls.capture")) {
+                    LabeledContent(String(localized: "walls.capture.device"), value: capture.deviceModel)
+                    LabeledContent(String(localized: "walls.capture.ios"), value: capture.iosVersion)
                     if let duration = capture.scanDurationSeconds {
-                        LabeledContent("Scan", value: String(format: "%.0fs", duration))
+                        LabeledContent(String(localized: "walls.capture.duration"), value: String(format: "%.0fs", duration))
                     }
-                    LabeledContent("Time", value: DateFormatters.medium.string(from: capture.capturedAt))
+                    if let triangles = capture.meshTriangleCount {
+                        LabeledContent(String(localized: "walls.capture.triangles"), value: "\(triangles)")
+                    }
+                    LabeledContent(String(localized: "walls.capture.time"), value: DateFormatters.medium.string(from: capture.capturedAt))
                 }
             }
         }
@@ -95,6 +137,7 @@ struct WallDetailView: View {
                 }
                 Menu {
                     Button(String(localized: "walls.edit_dimensions")) { showOverride = true }
+                    Button(String(localized: "walls.skirting.edit")) { showSkirting = true }
                     Button(String(localized: "common.edit")) { showEdit = true }
                     Button(String(localized: "results.export")) { showExport = true }
                         .disabled(!wall.isScanned)
@@ -111,6 +154,9 @@ struct WallDetailView: View {
         }
         .sheet(isPresented: $showOverride) {
             DimensionOverrideView(projectId: projectId, wall: wall)
+        }
+        .sheet(isPresented: $showSkirting) {
+            SkirtingEditorView(projectId: projectId, wall: wall)
         }
         .sheet(isPresented: $showExport) {
             if let project = store.project(id: projectId) {
@@ -139,11 +185,10 @@ struct ProfileChartView: View {
     var body: some View {
         GeometryReader { geo in
             let sorted = samples.sorted { $0.xMm < $1.xMm }
-            let maxX = sorted.map(\.xMm).max() ?? 1
+            let maxX = max(sorted.map(\.xMm).max() ?? 1, 1)
             let maxDev = max(abs(sorted.map(\.deviationMm).max() ?? 1), abs(sorted.map(\.deviationMm).min() ?? 1), 1)
 
             ZStack {
-                // Zero line (best-fit plane)
                 Path { path in
                     let y = geo.size.height / 2
                     path.move(to: CGPoint(x: 0, y: y))

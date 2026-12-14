@@ -16,6 +16,9 @@ struct ProjectsListView: View {
                         showNewProject = true
                     }
                     .buttonStyle(.borderedProminent)
+                    Button(String(localized: "projects.seed_demo")) {
+                        _ = store.seedDemoProject()
+                    }
                 }
             } else {
                 List {

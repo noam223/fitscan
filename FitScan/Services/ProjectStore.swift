@@ -196,6 +196,32 @@ final class ProjectStore {
         updateWall(projectId: projectId, wall: wall)
     }
 
+    /// Demo hierarchy for Simulator / offline UX testing.
+    @discardableResult
+    func seedDemoProject() -> Project {
+        var project = createProject(
+            name: "דירת לדוגמה — תל אביב",
+            clientName: "לקוח לדוגמה",
+            address: "רחוב המייסדים 1",
+            notes: "פרויקט בדיקה offline — סרוק עם תרחיש מדומה"
+        )
+        guard let room = addRoom(projectId: project.id, name: "חדר הורים", notes: nil),
+              let wall = addWall(
+                projectId: project.id,
+                roomId: room.id,
+                label: "נישה שמאל",
+                kind: .niche
+              )
+        else {
+            return project
+        }
+
+        var scanned = wall
+        scanned.applyScanResult(MockScanScenario.nicheWithSkirting.makeResult(duration: 16))
+        updateWall(projectId: project.id, wall: scanned)
+        return project(id: project.id) ?? project
+    }
+
     private static func nilIfEmpty(_ value: String?) -> String? {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

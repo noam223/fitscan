@@ -186,6 +186,15 @@ struct ScanFlowView: View {
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.white.opacity(0.75))
+
+                Picker(String(localized: "scan.mock.scenario"), selection: $session.mockScenario) {
+                    ForEach(MockScanScenario.allCases) { scenario in
+                        Text(LocalizedStringKey(scenario.localizationKey)).tag(scenario)
+                    }
+                }
+                .pickerStyle(.menu)
+                .padding(.top, 4)
+                .tint(.white)
             }
         }
         .padding(.horizontal, 8)
@@ -212,12 +221,19 @@ struct ScanFlowView: View {
                 .foregroundStyle(.green)
             Text("scan.done")
                 .font(.title2.weight(.semibold))
+                .foregroundStyle(session.supportsHardwareScan ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.white))
             Text("\(formatter.dimension(result.width)) × \(formatter.dimension(result.height))")
                 .font(.title3.monospacedDigit())
+                .foregroundStyle(session.supportsHardwareScan ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.white.opacity(0.95)))
+            if result.skirting.present, let clearance = result.skirting.clearanceHintMm {
+                Text(String(format: String(localized: "scan.finished.skirting"), locale: .current, clearance))
+                    .font(.footnote)
+                    .foregroundStyle(session.supportsHardwareScan ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.white.opacity(0.75)))
+            }
             if result.isMock {
                 Text("scan.mock_banner")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(session.supportsHardwareScan ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.white.opacity(0.65)))
             }
         }
     }

@@ -5,6 +5,7 @@
 "projects.title" = "פרויקטים";
 "projects.empty.title" = "אין פרויקטים עדיין";
 "projects.empty.subtitle" = "צור פרויקט חדש והתחל למדוד חדרים וקירות.";
+"projects.seed_demo" = "טען פרויקט לדוגמה";
 "projects.new" = "פרויקט חדש";
 "projects.delete" = "מחק פרויקט";
 "projects.name" = "שם הפרויקט";
@@ -54,6 +55,19 @@
 "walls.skirting.height" = "גובה פאנל";
 "walls.skirting.thickness" = "עובי פאנל";
 "walls.skirting.clearance" = "פינוי נדרש";
+"walls.skirting.none" = "אין פאנל / הורד לפני התקנה";
+"walls.skirting.edit" = "ערוך פאנל";
+"walls.skirting.help" = "פאנל ריצוף או פולימר שנשאר על הקיר — לא פאנל גב של ארון.";
+"walls.profile.max_deviation" = "סטייה מקסימלית";
+"walls.profile.help" = "הקו מציג סטייה ממ״מ ממשיור מיטבי לאורך רוחב הקיר.";
+"walls.profile.summary.flat" = "הקיר כמעט ישר בפרופיל שנדגם.";
+"walls.profile.summary.bow" = "הקיר בולט/שוקע עד כ־%d מ״מ לאורך הפרופיל.";
+"walls.capture" = "פרטי סריקה";
+"walls.capture.device" = "מכשיר";
+"walls.capture.ios" = "iOS";
+"walls.capture.duration" = "משך";
+"walls.capture.triangles" = "משולשי mesh";
+"walls.capture.time" = "זמן";
 "walls.override_warning" = "עריכה ידנית מורידה את רמת הביטחון";
 "walls.edit_dimensions" = "ערוך מידות";
 
@@ -74,6 +88,11 @@
 "scan.tap_miss" = "לא נמצאה נקודה על הקיר — נסו שוב מקרוב";
 "scan.sample_profile" = "מחשבים פרופיל קיר ומידות…";
 "scan.done" = "הסריקה הושלמה";
+"scan.mock.scenario" = "תרחיש מדומה";
+"scan.mock.scenario.nicheWithSkirting" = "נישה + פאנל";
+"scan.mock.scenario.fullWallStraight" = "קיר מלא ישר";
+"scan.mock.scenario.bowedWall" = "קיר עם קשת / שיפוע";
+"scan.finished.skirting" = "פאנל נשאר — פינוי ≈ %d מ״מ";
 "scan.error.insufficient_mesh" = "אין מספיק mesh — סרקו שוב לאט ומקרוב";
 "scan.error.edges_too_close" = "הקצוות קרובים מדי זה לזה";
 "scan.error.plane_fit" = "לא הצלחנו להתאים מישור לקיר — נסו שוב";

@@ -5,6 +5,7 @@
 "projects.title" = "Projects";
 "projects.empty.title" = "No projects yet";
 "projects.empty.subtitle" = "Create a project and start measuring rooms and walls.";
+"projects.seed_demo" = "Load demo project";
 "projects.new" = "New Project";
 "projects.delete" = "Delete Project";
 "projects.name" = "Project name";
@@ -54,6 +55,19 @@
 "walls.skirting.height" = "Skirting height";
 "walls.skirting.thickness" = "Skirting thickness";
 "walls.skirting.clearance" = "Clearance required";
+"walls.skirting.none" = "No skirting / removed before install";
+"walls.skirting.edit" = "Edit skirting";
+"walls.skirting.help" = "Floor or polymer wall skirting left in place — not cabinet back panel.";
+"walls.profile.max_deviation" = "Max deviation";
+"walls.profile.help" = "The line shows mm deviation from a best-fit plane along wall width.";
+"walls.profile.summary.flat" = "The sampled profile is nearly flat.";
+"walls.profile.summary.bow" = "The wall bows up to about %d mm along the profile.";
+"walls.capture" = "Scan details";
+"walls.capture.device" = "Device";
+"walls.capture.ios" = "iOS";
+"walls.capture.duration" = "Duration";
+"walls.capture.triangles" = "Mesh triangles";
+"walls.capture.time" = "Time";
 "walls.override_warning" = "Manual override lowers confidence";
 "walls.edit_dimensions" = "Edit dimensions";
 
@@ -74,6 +88,11 @@
 "scan.tap_miss" = "No wall hit — try again closer";
 "scan.sample_profile" = "Computing wall profile and dimensions…";
 "scan.done" = "Scan complete";
+"scan.mock.scenario" = "Mock scenario";
+"scan.mock.scenario.nicheWithSkirting" = "Niche + skirting";
+"scan.mock.scenario.fullWallStraight" = "Straight full wall";
+"scan.mock.scenario.bowedWall" = "Bowed / out-of-plumb wall";
+"scan.finished.skirting" = "Skirting left — clearance ≈ %d mm";
 "scan.error.insufficient_mesh" = "Not enough mesh — rescan slowly and closer";
 "scan.error.edges_too_close" = "Edges are too close together";
 "scan.error.plane_fit" = "Could not fit a wall plane — try again";

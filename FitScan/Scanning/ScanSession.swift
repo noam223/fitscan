@@ -29,6 +29,7 @@ final class ScanSession {
     private(set) var leftHit: SIMD3<Float>?
     private(set) var rightHit: SIMD3<Float>?
     private(set) var statusMessage: String?
+    var mockScenario: MockScanScenario = .nicheWithSkirting
 
     let arController = ARScanController()
 
@@ -153,7 +154,7 @@ final class ScanSession {
         }
 
         if usesMockData {
-            let result = estimator.mockResult(duration: elapsedSeconds)
+            let result = mockScenario.makeResult(duration: elapsedSeconds)
             phase = .finished(result)
             arController.stop()
             return
