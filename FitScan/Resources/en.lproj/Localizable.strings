@@ -1,0 +1,101 @@
+/* App */
+"app.name" = "FitScan";
+
+/* Projects */
+"projects.title" = "Projects";
+"projects.empty.title" = "No projects yet";
+"projects.empty.subtitle" = "Create a project and start measuring rooms and walls.";
+"projects.new" = "New Project";
+"projects.delete" = "Delete Project";
+"projects.name" = "Project name";
+"projects.client" = "Client name";
+"projects.address" = "Address";
+"projects.notes" = "Notes";
+"projects.save" = "Save";
+"projects.cancel" = "Cancel";
+"projects.rooms_count" = "%d rooms";
+
+/* Rooms */
+"rooms.title" = "Rooms";
+"rooms.empty.title" = "No rooms in this project";
+"rooms.empty.subtitle" = "Add a room to start scanning walls.";
+"rooms.new" = "New Room";
+"rooms.delete" = "Delete Room";
+"rooms.name" = "Room name";
+"rooms.notes" = "Notes";
+"rooms.walls_count" = "%d walls";
+"rooms.placeholder" = "Master bedroom";
+
+/* Walls */
+"walls.title" = "Walls";
+"walls.empty.title" = "No walls in this room";
+"walls.empty.subtitle" = "Add a wall or start a scan.";
+"walls.new" = "New Wall";
+"walls.scan" = "Scan Wall";
+"walls.delete" = "Delete Wall";
+"walls.label" = "Label";
+"walls.kind" = "Kind";
+"walls.kind.fullWall" = "Full wall";
+"walls.kind.niche" = "Niche";
+"walls.kind.opening" = "Opening";
+"walls.kind.custom" = "Custom";
+"walls.placeholder" = "North wall";
+"walls.not_scanned" = "Not scanned yet";
+"walls.width" = "Width";
+"walls.height" = "Height";
+"walls.depth" = "Depth";
+"walls.confidence" = "Confidence";
+"walls.confidence.low" = "Low";
+"walls.confidence.medium" = "Medium";
+"walls.confidence.high" = "High";
+"walls.profile" = "Wall profile";
+"walls.skirting" = "Skirting";
+"walls.skirting.present" = "Skirting left in place";
+"walls.skirting.height" = "Skirting height";
+"walls.skirting.thickness" = "Skirting thickness";
+"walls.skirting.clearance" = "Clearance required";
+"walls.override_warning" = "Manual override lowers confidence";
+"walls.edit_dimensions" = "Edit dimensions";
+
+/* Scan */
+"scan.title" = "Scan";
+"scan.coaching" = "Walk slowly along the wall in good light, covering the full height. Wait for the mesh to fill, then mark the edges.";
+"scan.start" = "Start Scan";
+"scan.finish" = "Finish Scan";
+"scan.cancel" = "Cancel";
+"scan.retry" = "Try again";
+"scan.mock_banner" = "Simulator mode — mock results";
+"scan.no_lidar.title" = "LiDAR required";
+"scan.no_lidar.message" = "FitScan needs an iPhone Pro / Pro Max with LiDAR for real measurement. The simulator shows mock results.";
+"scan.capturing" = "Scanning mesh… walk slowly along the wall";
+"scan.mark_edges" = "Mark left and right edges";
+"scan.mark_left" = "Tap the left edge of the wall / niche";
+"scan.mark_right" = "Tap the right edge";
+"scan.tap_miss" = "No wall hit — try again closer";
+"scan.sample_profile" = "Computing wall profile and dimensions…";
+"scan.done" = "Scan complete";
+"scan.error.insufficient_mesh" = "Not enough mesh — rescan slowly and closer";
+"scan.error.edges_too_close" = "Edges are too close together";
+"scan.error.plane_fit" = "Could not fit a wall plane — try again";
+"scan.error.poor_coverage" = "Coverage too weak — walk the wall again, then mark edges";
+"scan.error.missing_edges" = "Edge marks are missing";
+
+/* Results */
+"results.title" = "Results";
+"results.dimensions" = "Dimensions";
+"results.uncertainty" = "±%d mm";
+"results.mm" = "%d mm";
+"results.export" = "Export";
+"results.export_json" = "Export JSON";
+"results.export_pdf" = "Export PDF";
+"results.share" = "Share";
+
+/* Common */
+"common.save" = "Save";
+"common.cancel" = "Cancel";
+"common.delete" = "Delete";
+"common.edit" = "Edit";
+"common.done" = "Done";
+"common.close" = "Close";
+"common.ok" = "OK";
+"common.error" = "Error";

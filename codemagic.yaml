@@ -1,0 +1,91 @@
+workflows:
+  # Free-account path: compile + Simulator build on cloud Mac (no paid signing).
+  ios-simulator:
+    name: FitScan Simulator (Free)
+    max_build_duration: 45
+    instance_type: mac_mini_m2
+    environment:
+      vars:
+        XCODE_PROJECT: FitScan.xcodeproj
+        XCODE_SCHEME: FitScan
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          brew install xcodegen
+      - name: Generate Xcode project
+        script: |
+          xcodegen generate
+      - name: Build for iOS Simulator
+        script: |
+          set -euo pipefail
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -sdk iphonesimulator \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Package Simulator .app
+        script: |
+          set -euo pipefail
+          APP_PATH=$(find build/DerivedData/Build/Products/Debug-iphonesimulator -name 'FitScan.app' -type d | head -n 1)
+          echo "Found app at: $APP_PATH"
+          mkdir -p build/simulator
+          cp -R "$APP_PATH" build/simulator/FitScan.app
+          cd build/simulator
+          zip -r FitScan-simulator.zip FitScan.app
+    artifacts:
+      - build/simulator/FitScan-simulator.zip
+      - build/DerivedData/Logs/Test/**/*.xcresult
+    publishing:
+      email:
+        recipients:
+          - $CM_CLIENT_EMAIL
+        notify:
+          success: true
+          failure: true
+
+  # Paid Apple Developer + signing — use later for device / TestFlight IPA.
+  ios-ipa:
+    name: FitScan IPA (Paid)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: FitScan
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.fitscan.app
+      vars:
+        XCODE_PROJECT: FitScan.xcodeproj
+        XCODE_SCHEME: FitScan
+        BUNDLE_ID: com.fitscan.app
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          brew install xcodegen
+      - name: Generate Xcode project
+        script: |
+          xcodegen generate
+      - name: Set up code signing
+        script: |
+          xcode-project use-profiles
+      - name: Build IPA
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      email:
+        recipients:
+          - $CM_CLIENT_EMAIL
+        notify:
+          success: true
+          failure: true

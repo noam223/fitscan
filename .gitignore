@@ -1,0 +1,31 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserdata
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
+# Generated project (optional — generate via xcodegen)
+# Uncomment if you prefer not to commit .xcodeproj:
+# *.xcodeproj
+# *.xcworkspace
+
+# macOS
+.DS_Store
+
+# Swift Package Manager
+.build/
+Packages/
+Package.resolved
+
+# CocoaPods / Carthage (not used)
+Pods/
+Carthage/Build/
+
+# Secrets / signing
+*.p12
+*.mobileprovision
+AuthKey_*.p8
+.env
+.env.*

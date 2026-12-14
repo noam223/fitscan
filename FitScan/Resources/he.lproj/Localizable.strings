@@ -1,0 +1,101 @@
+/* App */
+"app.name" = "FitScan";
+
+/* Projects */
+"projects.title" = "פרויקטים";
+"projects.empty.title" = "אין פרויקטים עדיין";
+"projects.empty.subtitle" = "צור פרויקט חדש והתחל למדוד חדרים וקירות.";
+"projects.new" = "פרויקט חדש";
+"projects.delete" = "מחק פרויקט";
+"projects.name" = "שם הפרויקט";
+"projects.client" = "שם לקוח";
+"projects.address" = "כתובת";
+"projects.notes" = "הערות";
+"projects.save" = "שמור";
+"projects.cancel" = "ביטול";
+"projects.rooms_count" = "%d חדרים";
+
+/* Rooms */
+"rooms.title" = "חדרים";
+"rooms.empty.title" = "אין חדרים בפרויקט";
+"rooms.empty.subtitle" = "הוסף חדר כדי להתחיל לסרוק קירות.";
+"rooms.new" = "חדר חדש";
+"rooms.delete" = "מחק חדר";
+"rooms.name" = "שם החדר";
+"rooms.notes" = "הערות";
+"rooms.walls_count" = "%d קירות";
+"rooms.placeholder" = "חדר הורים";
+
+/* Walls */
+"walls.title" = "קירות";
+"walls.empty.title" = "אין קירות בחדר";
+"walls.empty.subtitle" = "הוסף קיר או התחל סריקה.";
+"walls.new" = "קיר חדש";
+"walls.scan" = "סרוק קיר";
+"walls.delete" = "מחק קיר";
+"walls.label" = "תווית";
+"walls.kind" = "סוג";
+"walls.kind.fullWall" = "קיר מלא";
+"walls.kind.niche" = "נישה";
+"walls.kind.opening" = "פתח";
+"walls.kind.custom" = "מותאם";
+"walls.placeholder" = "קיר צפון";
+"walls.not_scanned" = "טרם נסרק";
+"walls.width" = "רוחב";
+"walls.height" = "גובה";
+"walls.depth" = "עומק";
+"walls.confidence" = "ביטחון";
+"walls.confidence.low" = "נמוך";
+"walls.confidence.medium" = "בינוני";
+"walls.confidence.high" = "גבוה";
+"walls.profile" = "פרופיל קיר";
+"walls.skirting" = "פאנל קיר";
+"walls.skirting.present" = "פאנל נשאר במקום";
+"walls.skirting.height" = "גובה פאנל";
+"walls.skirting.thickness" = "עובי פאנל";
+"walls.skirting.clearance" = "פינוי נדרש";
+"walls.override_warning" = "עריכה ידנית מורידה את רמת הביטחון";
+"walls.edit_dimensions" = "ערוך מידות";
+
+/* Scan */
+"scan.title" = "סריקה";
+"scan.coaching" = "לכו לאט לאורך הקיר, באור טוב, וכסו את כל הגובה. המתינו עד שה־mesh יתמלא ואז סמנו קצוות.";
+"scan.start" = "התחל סריקה";
+"scan.finish" = "סיים סריקה";
+"scan.cancel" = "ביטול";
+"scan.retry" = "נסה שוב";
+"scan.mock_banner" = "מצב סימולטור — תוצאות מדומות";
+"scan.no_lidar.title" = "נדרש LiDAR";
+"scan.no_lidar.message" = "FitScan דורש iPhone Pro / Pro Max עם LiDAR למדידה אמיתית. בסימולטור מוצגות תוצאות מדומות.";
+"scan.capturing" = "סורק mesh… לכו לאט לאורך הקיר";
+"scan.mark_edges" = "סמנו את הקצוות השמאלי והימני";
+"scan.mark_left" = "הקישו על הקצה השמאלי של הקיר / הנישה";
+"scan.mark_right" = "הקישו על הקצה הימני";
+"scan.tap_miss" = "לא נמצאה נקודה על הקיר — נסו שוב מקרוב";
+"scan.sample_profile" = "מחשבים פרופיל קיר ומידות…";
+"scan.done" = "הסריקה הושלמה";
+"scan.error.insufficient_mesh" = "אין מספיק mesh — סרקו שוב לאט ומקרוב";
+"scan.error.edges_too_close" = "הקצוות קרובים מדי זה לזה";
+"scan.error.plane_fit" = "לא הצלחנו להתאים מישור לקיר — נסו שוב";
+"scan.error.poor_coverage" = "כיסוי חלש מדי — עברו שוב על הקיר ואז סמנו קצוות";
+"scan.error.missing_edges" = "חסרים סימוני קצוות";
+
+/* Results */
+"results.title" = "תוצאות";
+"results.dimensions" = "מידות";
+"results.uncertainty" = "±%d מ״מ";
+"results.mm" = "%d מ״מ";
+"results.export" = "ייצוא";
+"results.export_json" = "ייצוא JSON";
+"results.export_pdf" = "ייצוא PDF";
+"results.share" = "שתף";
+
+/* Common */
+"common.save" = "שמור";
+"common.cancel" = "ביטול";
+"common.delete" = "מחק";
+"common.edit" = "ערוך";
+"common.done" = "סיום";
+"common.close" = "סגור";
+"common.ok" = "אישור";
+"common.error" = "שגיאה";
