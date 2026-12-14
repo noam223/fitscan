@@ -12,8 +12,11 @@ permissions:
 jobs:
   build:
     name: Build FitScan for Simulator
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 45
+    concurrency:
+      group: fitscan-simulator-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@v4
