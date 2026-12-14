@@ -40,13 +40,6 @@ workflows:
     artifacts:
       - build/simulator/FitScan-simulator.zip
       - build/DerivedData/Logs/Test/**/*.xcresult
-    publishing:
-      email:
-        recipients:
-          - $CM_CLIENT_EMAIL
-        notify:
-          success: true
-          failure: true
 
   # Paid Apple Developer + signing — use later for device / TestFlight IPA.
   ios-ipa:
@@ -82,10 +75,3 @@ workflows:
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
-    publishing:
-      email:
-        recipients:
-          - $CM_CLIENT_EMAIL
-        notify:
-          success: true
-          failure: true
