@@ -13,7 +13,7 @@ final class ProjectStore {
     private let decoder: JSONDecoder
 
     init(fileURL: URL? = nil) {
-        let base = fileURL ?? Self.defaultStoreURL()
+        let base = fileURL ?? ProjectStore.makeDefaultStoreURL()
         self.fileURL = base
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -24,7 +24,8 @@ final class ProjectStore {
         self.decoder = decoder
     }
 
-    private static func defaultStoreURL() -> URL {
+    /// Nonisolated so default path resolution is safe from any init context.
+    nonisolated private static func makeDefaultStoreURL() -> URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = support.appendingPathComponent("FitScan", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
