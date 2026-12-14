@@ -28,6 +28,7 @@ jobs:
       - name: Build (iphonesimulator, no signing)
         run: |
           set -euo pipefail
+          set -o pipefail
           xcodebuild \
             -project FitScan.xcodeproj \
             -scheme FitScan \
@@ -36,9 +37,32 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
+            build 2>&1 | tee xcodebuild.log
+          status=${PIPESTATUS[0]}
+          # Surface compiler/signing errors on the Actions summary (visible without expanding logs).
+          if [[ "$status" -ne 0 ]]; then
+            echo "## xcodebuild failed (exit $status)" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            grep -E "error:|fatal error:|CODE_SIGN|Provisioning|failed with" xcodebuild.log | tail -n 80 >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            grep -E "error:|fatal error:" xcodebuild.log | tail -n 40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          exit "$status"
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
 
       - name: Upload Simulator .app
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: FitScan-simulator

@@ -18,7 +18,7 @@ enum ARTrackingQuality: Equatable {
 /// Safe on Simulator: `isSupported` is false and methods no-op.
 @Observable
 @MainActor
-final class ARScanController: NSObject {
+final class ARScanController {
     private(set) var isRunning = false
     private(set) var triangleCount = 0
     private(set) var trackingQuality: ARTrackingQuality = .unknown

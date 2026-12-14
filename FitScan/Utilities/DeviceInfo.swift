@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 #if canImport(UIKit)
 import UIKit
 #endif
