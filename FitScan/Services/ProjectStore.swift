@@ -219,7 +219,7 @@ final class ProjectStore {
         var scanned = wall
         scanned.applyScanResult(MockScanScenario.nicheWithSkirting.makeResult(duration: 16))
         updateWall(projectId: project.id, wall: scanned)
-        return project(id: project.id) ?? project
+        return self.project(id: project.id) ?? project
     }
 
     private static func nilIfEmpty(_ value: String?) -> String? {
