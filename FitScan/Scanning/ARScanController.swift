@@ -77,6 +77,12 @@ final class ARScanController {
         arView?.project(world)
     }
 
+    /// Center reticle in AR view coordinates (used when marking via the button).
+    var reticlePoint: CGPoint? {
+        guard let arView else { return nil }
+        return CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+    }
+
     /// Use the center reticle for the accessible mark button, or the actual tap location.
     func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? {
         guard let arView, isRunning else { return nil }
@@ -92,50 +98,17 @@ final class ARScanController {
             allowing: .estimatedPlane,
             alignment: .vertical
         )
-        guard let raw = geometryHits.first?.worldTransform.translation
+        return geometryHits.first?.worldTransform.translation
             ?? estimated.first?.worldTransform.translation
-        else { return nil }
-
-        // Mirrors often push raycasts into a reflected room; snap to the nearest dense mesh face.
-        return snapHitToNearbyMeshFace(raw) ?? raw
     }
 
-    /// If LiDAR mesh shows a nearer wall face along the same ray, prefer that over a deep hit.
-    private func snapHitToNearbyMeshFace(_ hit: SIMD3<Float>) -> SIMD3<Float>? {
-        guard let camera = cameraWorldPosition else { return nil }
-        let toHit = hit - camera
-        let hitDepth = simd_length(toHit)
-        guard hitDepth > 0.2 else { return nil }
-        let direction = toHit / hitDepth
-
-        let vertices = collectMeshVertices().vertices
-        guard vertices.count >= 60 else { return nil }
-
-        var depths: [Float] = []
-        depths.reserveCapacity(128)
-        for vertex in vertices {
-            let offset = vertex - camera
-            let along = simd_dot(offset, direction)
-            guard along > 0.25, along < hitDepth * 1.45 else { continue }
-            let lateral = simd_length(offset - direction * along)
-            if lateral <= 0.10 {
-                depths.append(along)
-            }
-        }
-        guard depths.count >= 8 else { return nil }
-        // Keep the nearer half of samples so a reflected room behind glass cannot win the vote.
-        let sorted = depths.sorted()
-        let nearCutoff = sorted[sorted.count / 2] + 0.04
-        let nearDepths = depths.filter { $0 <= nearCutoff }
-        guard let chosen = MeshGeometry.densestDepthBand(
-            nearDepths.isEmpty ? depths : nearDepths,
-            binMeters: 0.025,
-            preferNearZero: false
-        ) else { return nil }
-
-        // Only snap when the raw hit is clearly farther than the mesh face (classic mirror miss).
-        guard hitDepth - chosen > 0.045 else { return nil }
-        return camera + direction * chosen
+    /// Camera ray through the reticle or tap. The estimator intersects it with the fitted wall
+    /// plane, so a corner's depth never depends on what the raycast happened to hit.
+    func cameraRay(at viewPoint: CGPoint?) -> CornerRay? {
+        guard let arView, isRunning else { return nil }
+        let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+        guard let ray = arView.ray(through: point) else { return nil }
+        return CornerRay(origin: ray.origin, direction: ray.direction)
     }
 
     @discardableResult
@@ -211,6 +184,7 @@ final class ARScanController {
     }
 #else
     var cameraWorldPosition: SIMD3<Float>? { nil }
+    var reticlePoint: CGPoint? { nil }
 
     func start(onFailure: @escaping (String) -> Void) {
         onFailure(String(localized: "scan.no_lidar.message"))
@@ -218,6 +192,7 @@ final class ARScanController {
 
     func stop() {}
     func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? { nil }
+    func cameraRay(at viewPoint: CGPoint?) -> CornerRay? { nil }
     func projectToView(_ world: SIMD3<Float>) -> CGPoint? { nil }
     @discardableResult
     func collectMeshVertices() -> (vertices: [SIMD3<Float>], triangleCount: Int) { ([], 0) }

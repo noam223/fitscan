@@ -61,24 +61,26 @@ struct ScanViewfinder: View {
     }
 }
 
-/// Projects confirmed world corners into the live viewfinder and connects them into a frame.
+/// Draws the growing corner frame in screen space so lines stay put while aiming the next corner.
 private struct LiveCornerFrameOverlay: View {
     let session: ScanSession
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { _ in
-            Canvas { context, size in
-                let marked = session.markedWorldCornersInOrder.compactMap {
-                    session.arController.projectToView($0)
+        GeometryReader { geo in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { _ in
+                Canvas { context, size in
+                    let marked = session.markedScreenPoints
+                    let reticle = session.arController.reticlePoint
+                        ?? CGPoint(x: size.width / 2, y: size.height / 2)
+                    CornerFrameDrawing.draw(
+                        in: &context,
+                        marked: marked,
+                        rubberBand: marked.count < 4 ? reticle : nil,
+                        closeFrame: marked.count == 4
+                    )
                 }
-                let reticle = CGPoint(x: size.width / 2, y: size.height / 2)
-                CornerFrameDrawing.draw(
-                    in: &context,
-                    marked: marked,
-                    rubberBand: marked.count < 4 ? reticle : nil,
-                    closeFrame: marked.count == 4
-                )
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 }
@@ -90,23 +92,37 @@ private enum CornerFrameDrawing {
         rubberBand: CGPoint?,
         closeFrame: Bool
     ) {
-        guard !marked.isEmpty else { return }
+        guard !marked.isEmpty else {
+            if let rubberBand {
+                let tip = CGRect(x: rubberBand.x - 5, y: rubberBand.y - 5, width: 10, height: 10)
+                context.stroke(Path(ellipseIn: tip), with: .color(Field.mint.opacity(0.7)), lineWidth: 2)
+            }
+            return
+        }
 
-        var frame = Path()
-        frame.move(to: marked[0])
-        for point in marked.dropFirst() {
-            frame.addLine(to: point)
+        // Draw each confirmed segment on its own so a missing point never “resets” the frame.
+        let stroke = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+        for index in 1..<marked.count {
+            var segment = Path()
+            segment.move(to: marked[index - 1])
+            segment.addLine(to: marked[index])
+            context.stroke(segment, with: .color(Field.mint.opacity(0.95)), style: stroke)
         }
-        if let rubberBand {
-            frame.addLine(to: rubberBand)
+        if let rubberBand, let last = marked.last {
+            var band = Path()
+            band.move(to: last)
+            band.addLine(to: rubberBand)
+            context.stroke(
+                band,
+                with: .color(Field.mint.opacity(0.55)),
+                style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [8, 6])
+            )
         } else if closeFrame, marked.count >= 2 {
-            frame.addLine(to: marked[0])
+            var close = Path()
+            close.move(to: marked[marked.count - 1])
+            close.addLine(to: marked[0])
+            context.stroke(close, with: .color(Field.mint.opacity(0.95)), style: stroke)
         }
-        context.stroke(
-            frame,
-            with: .color(Field.mint.opacity(0.95)),
-            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
-        )
 
         for point in marked {
             let dot = CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12)

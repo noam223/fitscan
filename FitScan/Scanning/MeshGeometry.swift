@@ -33,8 +33,8 @@ enum MeshGeometry {
     static let metersToMm: Float = 1000
 
     /// PCA / covariance plane fit. Returns nil if too few points or degenerate.
-    static func fitPlane(points: [SIMD3<Float>]) -> (plane: Plane3D, rmsMeters: Float)? {
-        guard points.count >= 12 else { return nil }
+    static func fitPlane(points: [SIMD3<Float>], minimumPoints: Int = 12) -> (plane: Plane3D, rmsMeters: Float)? {
+        guard points.count >= max(3, minimumPoints) else { return nil }
 
         var centroid = SIMD3<Float>.zero
         for p in points { centroid += p }
@@ -102,79 +102,38 @@ enum MeshGeometry {
         return (refinedPlane, refined.rmsMeters, rejectedRatio)
     }
 
-    /// If one corner landed through a mirror / wrong depth, snap it onto the plane of the other three.
-    static func reconcileCorners(
-        _ corners: WallCornerHits,
-        outlierMeters: Float = 0.045
-    ) -> (corners: WallCornerHits, projectedCount: Int) {
-        let points = [
-            corners.bottomLeft,
-            corners.bottomRight,
-            corners.topRight,
-            corners.topLeft
-        ]
-
-        var bestIndex: Int?
-        var bestPlane: Plane3D?
-        var bestResidual: Float = .greatestFiniteMagnitude
-
-        for leaveOut in 0..<4 {
-            let trio = points.enumerated().compactMap { $0.offset == leaveOut ? nil : $0.element }
-            guard let plane = planeFromThreePoints(trio[0], trio[1], trio[2]) else { continue }
-            let residual = trio.map { abs(plane.signedDistance($0)) }.max() ?? .greatestFiniteMagnitude
-            let orphan = abs(plane.signedDistance(points[leaveOut]))
-            if residual < 0.02, orphan > outlierMeters, orphan < bestResidual {
-                bestResidual = orphan
-                bestIndex = leaveOut
-                bestPlane = plane
-            }
-        }
-
-        guard let index = bestIndex, let plane = bestPlane else {
-            return (corners, 0)
-        }
-
-        var fixed = points
-        fixed[index] = plane.project(points[index])
-        return (
-            WallCornerHits(
-                bottomLeft: fixed[0],
-                bottomRight: fixed[1],
-                topRight: fixed[2],
-                topLeft: fixed[3]
-            ),
-            1
-        )
+    /// Where a camera ray crosses the plane; nil for grazing rays or hits behind the camera.
+    static func intersect(_ ray: CornerRay, plane: Plane3D, maxDistanceMeters: Float = 15) -> SIMD3<Float>? {
+        guard simd_length(ray.direction) > 1e-6 else { return nil }
+        let direction = simd_normalize(ray.direction)
+        let denominator = simd_dot(plane.normal, direction)
+        guard abs(denominator) > 0.08 else { return nil }
+        let t = simd_dot(plane.normal, plane.point - ray.origin) / denominator
+        guard t > 0.05, t < maxDistanceMeters else { return nil }
+        return ray.origin + direction * t
     }
 
-    static func planeFromThreePoints(
-        _ a: SIMD3<Float>,
-        _ b: SIMD3<Float>,
-        _ c: SIMD3<Float>
-    ) -> Plane3D? {
-        let normal = simd_cross(b - a, c - a)
-        guard simd_length(normal) > 1e-6 else { return nil }
-        return Plane3D(normal: simd_normalize(normal), point: a)
-    }
-
-    /// Mid-band mesh width inside the wall strip — cross-check against corner spans.
-    static func meshWidthMeters(
-        strip: [SIMD3<Float>],
+    /// Mesh inside the marked quad, inset from its edges. The inset keeps the floor, ceiling and
+    /// adjoining walls out of the plane fit; the depth window drops phantoms seen in mirrors.
+    static func interiorWallPoints(
+        vertices: [SIMD3<Float>],
+        corners: [SIMD3<Float>],
         frame: WallFrame,
-        bandCenterY: Float,
-        bandHalfHeight: Float = 0.12
-    ) -> Float? {
-        let band = strip.compactMap { point -> Float? in
+        insetMeters: Float = 0.08,
+        depthToleranceMeters: Float = 0.15
+    ) -> [SIMD3<Float>] {
+        let locals = corners.map { toLocal($0, frame: frame) }
+        guard let minX = locals.map(\.x).min(), let maxX = locals.map(\.x).max(),
+              let minY = locals.map(\.y).min(), let maxY = locals.map(\.y).max()
+        else { return [] }
+        let insetX = min(insetMeters, (maxX - minX) * 0.15)
+        let insetY = min(insetMeters, (maxY - minY) * 0.15)
+        return vertices.filter { point in
             let local = toLocal(point, frame: frame)
-            guard abs(local.y - bandCenterY) <= bandHalfHeight, abs(local.z) <= 0.05 else { return nil }
-            return local.x
+            return local.x > minX + insetX && local.x < maxX - insetX
+                && local.y > minY + insetY && local.y < maxY - insetY
+                && abs(local.z) <= depthToleranceMeters
         }
-        guard band.count >= 20 else { return nil }
-        let sorted = band.sorted()
-        let low = sorted[sorted.count / 20]
-        let high = sorted[(sorted.count * 19) / 20]
-        let width = high - low
-        return width >= 0.2 ? width : nil
     }
 
     /// Densest histogram bin; when `preferNearZero` is set, prefer bins closest to 0 among near-tied peaks

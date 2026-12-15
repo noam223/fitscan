@@ -63,6 +63,8 @@ final class ScanSession {
     private(set) var missedEdge = false
     /// Corners marked so far (for mock overlay + undo).
     private(set) var markedCornerCount = 0
+    /// Screen-space marks for the on-screen frame (stable while the camera moves).
+    private(set) var markedScreenPoints: [CGPoint] = []
     var mockScenario: MockScanScenario = .nicheWithSkirting
 
     let usesMockData = !DeviceInfo.supportsLiDAR
@@ -73,16 +75,12 @@ final class ScanSession {
     private var bottomRightHit: SIMD3<Float>?
     private var topRightHit: SIMD3<Float>?
     private var topLeftHit: SIMD3<Float>?
+    private var cornerRays: [EdgeMarkStep: CornerRay] = [:]
     private var startedAt: Date?
     @ObservationIgnored private var work: Task<Void, Never>?
 
     /// Minimum mesh before corner marking is unlocked.
     let meshTarget = LiveScanQuality.minimumTriangles
-
-    /// World hits already confirmed, in mark order (BL → BR → TR → TL).
-    var markedWorldCornersInOrder: [SIMD3<Float>] {
-        [bottomLeftHit, bottomRightHit, topRightHit, topLeftHit].compactMap { $0 }
-    }
 
     /// Live quality % + tip while capturing / marking (before final ±).
     var liveQuality: LiveScanQuality {
@@ -166,6 +164,12 @@ final class ScanSession {
         case .topRight: topRightHit = hit
         case .topLeft: topLeftHit = hit
         }
+        cornerRays[edgeStep] = usesMockData ? nil : arController.cameraRay(at: point)
+        let screen = point ?? arController.reticlePoint ?? markedScreenPoints.last ?? .zero
+        if markedScreenPoints.count > edgeStep.rawValue {
+            markedScreenPoints = Array(markedScreenPoints.prefix(edgeStep.rawValue))
+        }
+        markedScreenPoints.append(screen)
         markedCornerCount = edgeStep.rawValue + 1
         if let next = edgeStep.next {
             edgeStep = next
@@ -189,6 +193,10 @@ final class ScanSession {
         case .topLeft:
             topRightHit = nil
         }
+        cornerRays[previous] = nil
+        if !markedScreenPoints.isEmpty {
+            markedScreenPoints.removeLast()
+        }
         edgeStep = previous
         markedCornerCount = previous.rawValue
         missedEdge = false
@@ -199,8 +207,10 @@ final class ScanSession {
         bottomRightHit = nil
         topRightHit = nil
         topLeftHit = nil
+        cornerRays = [:]
         edgeStep = .bottomLeft
         markedCornerCount = 0
+        markedScreenPoints = []
         missedEdge = false
     }
 
@@ -243,7 +253,8 @@ final class ScanSession {
             trackingNormal: arController.isTrackingNormal,
             durationSeconds: elapsedSeconds,
             skirting: estimateSkirting(vertices: mesh.vertices, left: left, right: right),
-            cameraPosition: arController.cameraWorldPosition
+            cameraPosition: arController.cameraWorldPosition,
+            cornerRays: completedCornerRays
         )
 
         arController.stop()
@@ -301,6 +312,12 @@ final class ScanSession {
         let heightMm = Int((max(heightM, 0.04) * 1000).rounded())
         let thicknessMm = Int((thicknessM * 1000).rounded())
         return .leftInPlace(heightMm: min(120, max(40, heightMm)), thicknessMm: thicknessMm)
+    }
+
+    /// Rays in BL, BR, TR, TL order, or nil if any corner lacks one.
+    private var completedCornerRays: [CornerRay]? {
+        let rays = EdgeMarkStep.allCases.compactMap { cornerRays[$0] }
+        return rays.count == EdgeMarkStep.allCases.count ? rays : nil
     }
 
     private var completedCorners: WallCornerHits? {

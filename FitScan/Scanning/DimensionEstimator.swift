@@ -28,10 +28,17 @@ struct WallEstimateInput {
     var durationSeconds: Double
     var skirting: SkirtingInfo
     /// Used to keep the wall face nearest the phone and reject mirror phantoms behind glass.
-    var cameraPosition: SIMD3<Float>?
+    var cameraPosition: SIMD3<Float>? = nil
+    /// Camera rays at each mark, in BL, BR, TR, TL order.
+    var cornerRays: [CornerRay]? = nil
 
     var left: SIMD3<Float> { (corners.bottomLeft + corners.topLeft) / 2 }
     var right: SIMD3<Float> { (corners.bottomRight + corners.topRight) / 2 }
+}
+
+struct CornerRay: Equatable {
+    var origin: SIMD3<Float>
+    var direction: SIMD3<Float>
 }
 
 /// Turns mesh / raycast observations into DimensionMm with honest ±.
@@ -70,29 +77,46 @@ struct DimensionEstimator {
         guard input.vertices.count >= 80 else { return .failure(.insufficientMesh) }
         guard input.triangleCount >= 400 else { return .failure(.insufficientMesh) }
 
-        let reconciled = MeshGeometry.reconcileCorners(input.corners)
-        let c = reconciled.corners
-        let bottomSpan = simd_distance(c.bottomLeft, c.bottomRight)
-        let topSpan = simd_distance(c.topLeft, c.topRight)
-        guard bottomSpan >= 0.05, topSpan >= 0.05 else { return .failure(.edgesTooClose) }
+        let raw = input.corners
+        let rawPoints = [raw.bottomLeft, raw.bottomRight, raw.topRight, raw.topLeft]
+        guard simd_distance(raw.bottomLeft, raw.bottomRight) >= 0.05,
+              simd_distance(raw.topLeft, raw.topRight) >= 0.05
+        else { return .failure(.edgesTooClose) }
 
-        let mid = (c.bottomLeft + c.bottomRight + c.topLeft + c.topRight) / 4
-        let fitRadius = max(0.5, max(bottomSpan, topSpan) * 1.15)
-        let fitSeeds = [c.bottomLeft, c.bottomRight, c.topLeft, c.topRight]
-        var fitPoints = input.vertices.filter { simd_distance($0, mid) <= fitRadius }
-        fitPoints.append(contentsOf: fitSeeds)
-        let planeSource = fitPoints.count >= 40 ? fitPoints : input.vertices + fitSeeds
-        let fitted: (plane: Plane3D, rmsMeters: Float, rejectedRatio: Float)
-        if let robust = MeshGeometry.fitPlaneRejectingDepthOutliers(
-            points: planeSource,
+        // Rough plane through the raw hits, used only to pick out the wall's own mesh.
+        guard let seed = MeshGeometry.fitPlane(points: rawPoints, minimumPoints: 4),
+              let seedFrame = MeshGeometry.makeWallFrame(
+                left: raw.bottomLeft,
+                right: raw.bottomRight,
+                plane: seed.plane
+              )
+        else { return .failure(.planeFitFailed) }
+
+        let wallPoints = MeshGeometry.interiorWallPoints(
+            vertices: input.vertices,
+            corners: rawPoints,
+            frame: seedFrame
+        )
+        guard wallPoints.count >= 40 else { return .failure(.poorCoverage) }
+        guard let fitted = MeshGeometry.fitPlaneRejectingDepthOutliers(
+            points: wallPoints,
             camera: input.cameraPosition
-        ) {
-            fitted = robust
-        } else if let basic = MeshGeometry.fitPlane(points: planeSource) {
-            fitted = (basic.plane, basic.rmsMeters, 0)
-        } else {
-            return .failure(.planeFitFailed)
+        ) else { return .failure(.planeFitFailed) }
+
+        // Raycast depth at a corner is unreliable (adjoining surfaces, glass), so take the corner
+        // where the aiming ray crosses the wall plane.
+        let solved = rawPoints.indices.map { index -> SIMD3<Float> in
+            if let rays = input.cornerRays, rays.count == rawPoints.count,
+               let hit = MeshGeometry.intersect(rays[index], plane: fitted.plane) {
+                return hit
+            }
+            return fitted.plane.project(rawPoints[index])
         }
+        let c = WallCornerHits(bottomLeft: solved[0], bottomRight: solved[1],
+                               topRight: solved[2], topLeft: solved[3])
+        let cornerShiftMm = zip(rawPoints, solved)
+            .map { Double(simd_distance($0, $1) * MeshGeometry.metersToMm) }
+            .max() ?? 0
 
         // Gravity-aligned frame from bottom edge; top corners refine height + taper checks.
         guard let frame = MeshGeometry.makeWallFrame(
@@ -123,26 +147,10 @@ struct DimensionEstimator {
             return .failure(.edgesTooClose)
         }
 
-        var widthMeters = (widthBottom + widthTop) / 2
+        let widthMeters = (widthBottom + widthTop) / 2
         let heightMeters = (heightLeft + heightRight) / 2
         let heightMin = min(bl.y, br.y, tl.y, tr.y)
         let heightMax = max(bl.y, br.y, tl.y, tr.y)
-
-        // Mirror / wrong-corner hits often stretch width; mesh mid-band is a sanity check.
-        var meshWidthDeltaMm = 0.0
-        if let meshWidth = MeshGeometry.meshWidthMeters(
-            strip: strip,
-            frame: frame,
-            bandCenterY: (heightMin + heightMax) / 2
-        ) {
-            let delta = abs(meshWidth - widthMeters)
-            meshWidthDeltaMm = Double(delta * MeshGeometry.metersToMm)
-            if delta >= 0.04, delta <= 0.25 {
-                widthMeters = (widthMeters + meshWidth) / 2
-            } else if delta > 0.25, meshWidth >= 0.3 {
-                widthMeters = meshWidth
-            }
-        }
 
         let stripRmsMeters: Float = {
             guard strip.count >= 20 else { return fitted.rmsMeters }
@@ -187,9 +195,8 @@ struct DimensionEstimator {
         } else if widthSpreadMm > 25 || heightSpreadMm > 30 {
             uncertainty += 2
         }
-        if reconciled.projectedCount > 0 { uncertainty += 2 }
         if fitted.rejectedRatio > 0.25 { uncertainty += 2 }
-        if meshWidthDeltaMm > 80 { uncertainty += 2 }
+        if input.cornerRays == nil { uncertainty += 2 }
         let conf = confidence(for: uncertainty)
         let heightUncertainty = uncertainty + 1
 
@@ -197,10 +204,8 @@ struct DimensionEstimator {
         if input.triangleCount < 3_500 { tips.append(ScanImprovementTip.moreMesh.localizationKey) }
         if analysis.coverageRatio < 0.45 { tips.append(ScanImprovementTip.coverCorners.localizationKey) }
         if !input.trackingNormal { tips.append(ScanImprovementTip.keepSteady.localizationKey) }
-        if reconciled.projectedCount > 0 || fitted.rejectedRatio > 0.25 || meshWidthDeltaMm > 80 {
-            tips.append(ScanImprovementTip.avoidMirrors.localizationKey)
-        }
-        if reconciled.projectedCount > 0 { tips.append(ScanImprovementTip.remakeCorners.localizationKey) }
+        if fitted.rejectedRatio > 0.25 { tips.append(ScanImprovementTip.avoidMirrors.localizationKey) }
+        if cornerShiftMm > 100 { tips.append(ScanImprovementTip.remakeCorners.localizationKey) }
         if widthSpreadMm > 25 || heightSpreadMm > 30 {
             tips.append(ScanImprovementTip.cornerSpread.localizationKey)
         }
