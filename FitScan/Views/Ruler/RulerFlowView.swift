@@ -32,10 +32,12 @@ struct RulerFlowView: View {
                 viewfinder
                     .ignoresSafeArea()
 
-                RulerOverlay(session: session)
+                // Distance pill only — the tape + markers live in RealityKit world space
+                // so they cannot drift from the points (MeasureWithAR / TBXark pattern).
+                RulerDistanceLabel(session: session)
                     .allowsHitTesting(false)
 
-                // Measure: small center reticle (fills when a surface is locked).
+                // Screen-center aim aid; the yellow surface ring is drawn in 3D on the hit.
                 MeasureReticle(locked: session.liveHit != nil || session.usesMockData)
                     .allowsHitTesting(false)
 
@@ -248,104 +250,50 @@ private struct MeasureReticle: View {
     }
 }
 
-/// Projects points, the live rubber-band, and the mid-line distance label.
-private struct RulerOverlay: View {
+/// Screen-space distance pill, anchored to the midpoint of the world-space tape.
+private struct RulerDistanceLabel: View {
     let session: RulerSession
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { _ in
             GeometryReader { geometry in
                 let size = geometry.size
-                let project = projector(in: size)
-                let a = session.pointA.flatMap(project)
-                let b = session.pointB.flatMap(project)
-                let live = liveEndpoint(project: project, size: size)
-                let lineEnd = b ?? live
-                let showLive = session.pointA != nil && session.pointB == nil && live != nil
-                let mm = session.liveDistanceMm
-
-                ZStack {
-                    if let a, let lineEnd {
-                        Path { path in
-                            path.move(to: a)
-                            path.addLine(to: lineEnd)
-                        }
-                        .stroke(
-                            Color.white,
-                            style: StrokeStyle(
-                                lineWidth: showLive ? 2 : 2.5,
-                                lineCap: .round,
-                                lineJoin: .round
-                            )
-                        )
-                        .shadow(color: .black.opacity(0.35), radius: 1)
-
-                        if let mm {
-                            Text(MeasurementFormatterUtil.shared.formatMm(mm))
-                                .font(.system(size: 17, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                                .position(midpoint(a, lineEnd))
-                        }
-                    }
-
-                    if let a {
-                        pointDot(at: a)
-                    }
-                    if let b {
-                        pointDot(at: b)
-                    }
+                if let mm = session.liveDistanceMm,
+                   let mid = labelAnchor(in: size) {
+                    Text(MeasurementFormatterUtil.shared.formatMm(mm))
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                        .position(x: mid.x, y: mid.y - 18)
                 }
-                .frame(width: size.width, height: size.height)
             }
         }
         .allowsHitTesting(false)
     }
 
-    private func projector(in size: CGSize) -> (SIMD3<Float>) -> CGPoint? {
-        { world in
-            if session.usesMockData {
-                let x = CGFloat(world.x * 500)
-                let y = CGFloat((1.2 - world.y) * 800)
-                return CGPoint(
-                    x: min(size.width - 8, max(8, x)),
-                    y: min(size.height - 8, max(8, y))
-                )
-            }
-            return session.arController.projectToView(world)
+    private func labelAnchor(in size: CGSize) -> CGPoint? {
+        guard let start = session.pointA else { return nil }
+        let end: SIMD3<Float>?
+        if let pointB = session.pointB {
+            end = pointB
+        } else {
+            end = session.liveHit?.position
         }
-    }
+        guard let end else { return nil }
 
-    private func liveEndpoint(
-        project: (SIMD3<Float>) -> CGPoint?,
-        size: CGSize
-    ) -> CGPoint? {
-        guard session.pointA != nil, session.pointB == nil else { return nil }
-        if let live = session.liveHit?.position, let point = project(live) {
-            return point
+        let midWorld = (start + end) / 2
+        if session.usesMockData {
+            let x = CGFloat(midWorld.x * 500)
+            let y = CGFloat((1.2 - midWorld.y) * 800)
+            return CGPoint(
+                x: min(size.width - 8, max(8, x)),
+                y: min(size.height - 8, max(8, y))
+            )
         }
-        // Fallback: stretch to the optical center (Measure keeps the tape on the reticle).
-        return session.arController.reticlePoint
-            ?? CGPoint(x: size.width / 2, y: size.height / 2)
-    }
-
-    private func midpoint(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
-        CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 18)
-    }
-
-    private func pointDot(at point: CGPoint) -> some View {
-        ZStack {
-            Circle()
-                .fill(.white)
-                .frame(width: 12, height: 12)
-            Circle()
-                .strokeBorder(.black.opacity(0.35), lineWidth: 1)
-                .frame(width: 12, height: 12)
-        }
-        .position(point)
+        return session.arController.projectToView(midWorld)
     }
 }

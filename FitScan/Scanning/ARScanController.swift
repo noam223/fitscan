@@ -53,6 +53,9 @@ final class ARScanController {
     /// True once `ARContainerView` has handed over the live AR view.
     var hasAttachedView: Bool { arView != nil }
 
+    /// Exposed for world-space ruler overlays (cylinder tape / surface cursor).
+    var attachedARView: ARView? { arView }
+
     func attach(arView: ARView) {
         self.arView = arView
     }
@@ -82,8 +85,8 @@ final class ARScanController {
         sessionDelegateBox = box
         arView.session.delegate = box
         arView.environment.sceneUnderstanding.options.insert(.occlusion)
-        // Wireframe of LiDAR mesh triangles in world space (same idea as RoomPlan / Measure overlays).
-        arView.debugOptions.insert(.showSceneUnderstanding)
+        // Mesh wireframe is owned exclusively by `ARContainerView.showMeshOverlay`
+        // so Ruler can stay clean while Scan still shows triangles.
         arView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
         isRunning = true
     }
