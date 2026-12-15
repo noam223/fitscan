@@ -67,10 +67,13 @@ final class ARScanController {
             return
         }
 
+        // Same AR kit as MeasureWithAR: H+V planes + LiDAR mesh when the device supports it.
         let config = ARWorldTrackingConfiguration()
-        config.planeDetection = [.vertical, .horizontal]
+        config.planeDetection = [.horizontal, .vertical]
         config.environmentTexturing = .automatic
-        config.sceneReconstruction = .mesh
+        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
+            config.sceneReconstruction = .mesh
+        }
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
             config.frameSemantics.insert(.sceneDepth)
         }
@@ -122,41 +125,32 @@ final class ARScanController {
     }
 
     /// Includes surface normal (Y axis of the raycast result) for Measure-style reticle tilt.
+    /// Hit order mirrors MeasureWithAR / Apple Measure: geometry → infinite → estimated → LiDAR mesh.
     func raycastSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? {
-        if let hit = raycastHit(at: viewPoint, alignments: [.any, .vertical, .horizontal]) {
+        if let hit = raycastHit(
+            at: viewPoint,
+            targets: [.existingPlaneGeometry, .existingPlaneInfinite, .estimatedPlane],
+            alignments: [.any]
+        ) {
             return hit
         }
-        if let point = raycastMeshSurface(at: viewPoint) {
-            return SurfaceHit(position: point, normal: SIMD3(0, 1, 0), hasPlane: false)
-        }
-        return nil
+        return raycastMeshSurfaceHit(at: viewPoint)
     }
 
     private func raycastHit(
         at viewPoint: CGPoint?,
+        targets: [ARRaycastQuery.Target],
         alignments: [ARRaycastQuery.TargetAlignment]
     ) -> SurfaceHit? {
         guard let arView, isRunning else { return nil }
         let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
 
-        for alignment in alignments {
-            let geometryHits = arView.raycast(
-                from: point,
-                allowing: .existingPlaneGeometry,
-                alignment: alignment
-            )
-            if let result = geometryHits.first {
-                return SurfaceHit(from: result.worldTransform, hasPlane: true)
-            }
-        }
-        for alignment in alignments {
-            let estimated = arView.raycast(
-                from: point,
-                allowing: .estimatedPlane,
-                alignment: alignment
-            )
-            if let result = estimated.first {
-                return SurfaceHit(from: result.worldTransform, hasPlane: true)
+        for target in targets {
+            for alignment in alignments {
+                if let result = arView.raycast(from: point, allowing: target, alignment: alignment).first {
+                    let lockedPlane = target == .existingPlaneGeometry || target == .existingPlaneInfinite
+                    return SurfaceHit(from: result.worldTransform, hasPlane: lockedPlane)
+                }
             }
         }
         return nil
@@ -166,11 +160,19 @@ final class ARScanController {
         at viewPoint: CGPoint?,
         alignments: [ARRaycastQuery.TargetAlignment]
     ) -> SIMD3<Float>? {
-        raycastHit(at: viewPoint, alignments: alignments)?.position
+        raycastHit(
+            at: viewPoint,
+            targets: [.existingPlaneGeometry, .existingPlaneInfinite, .estimatedPlane],
+            alignments: alignments
+        )?.position
     }
 
     /// Closest LiDAR mesh triangle along the camera ray (works before ARKit finishes plane detection).
     private func raycastMeshSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? {
+        raycastMeshSurfaceHit(at: viewPoint)?.position
+    }
+
+    private func raycastMeshSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? {
         guard let arView, isRunning,
               let frame = arView.session.currentFrame,
               let ray = cameraRay(at: viewPoint)
@@ -180,6 +182,7 @@ final class ARScanController {
         let direction = simd_normalize(ray.direction)
         var bestT: Float = .greatestFiniteMagnitude
         var bestPoint: SIMD3<Float>?
+        var bestNormal: SIMD3<Float> = SIMD3(0, 1, 0)
 
         for case let mesh as ARMeshAnchor in frame.anchors {
             let geometry = mesh.geometry
@@ -214,10 +217,19 @@ final class ARScanController {
                    t > 0.05, t < bestT {
                     bestT = t
                     bestPoint = origin + direction * t
+                    let n = simd_cross(b - a, c - a)
+                    let len = simd_length(n)
+                    if len > 1e-6 {
+                        // Face the camera so subsequent plane-snaps stay consistent.
+                        var unit = n / len
+                        if simd_dot(unit, -direction) < 0 { unit = -unit }
+                        bestNormal = unit
+                    }
                 }
             }
         }
-        return bestPoint
+        guard let bestPoint else { return nil }
+        return SurfaceHit(position: bestPoint, normal: bestNormal, hasPlane: false)
     }
 
     /// Möller–Trumbore; returns distance along the ray or nil.

@@ -51,6 +51,14 @@ struct RulerFlowView: View {
         }
     }
 
+    /// Prefer live ARKit tracking copy (MeasureWithAR-style) over static step coaching.
+    private var coachingText: String {
+        if let hint = session.arController.trackingHint, !session.usesMockData {
+            return hint
+        }
+        return String(localized: String.LocalizationValue(session.coachingKey))
+    }
+
     private var viewfinder: some View {
         Group {
             if !session.usesMockData {
@@ -83,7 +91,7 @@ struct RulerFlowView: View {
 
             Spacer(minLength: 12)
 
-            Text(LocalizedStringKey(session.coachingKey))
+            Text(coachingText)
                 .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white)

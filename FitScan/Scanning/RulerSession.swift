@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import UIKit
 import simd
 
 enum RulerPhase: Equatable {
@@ -11,13 +12,15 @@ enum RulerPhase: Equatable {
 }
 
 /// Measure-app style two-point ruler: aim center dot, tap +, live tape between points.
+/// Accuracy pipeline combines MeasureWithAR (smooth + plane snap + tracking gate) and
+/// TBXark/Ruler (place the same candidate the preview showed).
 @Observable
 @MainActor
 final class RulerSession {
     private(set) var phase: RulerPhase = .idle
     private(set) var pointA: SIMD3<Float>?
     private(set) var pointB: SIMD3<Float>?
-    /// Live hit under the center reticle (updates continuously while measuring).
+    /// Live hit under the center reticle (smoothed; updates continuously while measuring).
     private(set) var liveHit: SurfaceHit?
     private(set) var missedHit = false
     private(set) var surfaceReady = false
@@ -26,6 +29,8 @@ final class RulerSession {
     let arController = ARScanController()
 
     private var mockSeed: Float = 0
+    /// Plane locked by the first point — second point snaps onto it near edges/corners.
+    @ObservationIgnored private var firstPlane: RulerGeometry.Plane?
     @ObservationIgnored private var work: Task<Void, Never>?
 
     var distanceMeters: Float? {
@@ -51,9 +56,14 @@ final class RulerSession {
         !usesMockData && AVCaptureDevice.authorizationStatus(for: .video) == .denied
     }
 
+    /// Placement is only trustworthy while tracking is normal and a surface is locked
+    /// (MeasureWithAR gates the shutter the same way).
     var canPlacePoint: Bool {
         if usesMockData { return phase == .measuring }
-        return phase == .measuring && arController.isRunning && liveHit != nil
+        return phase == .measuring
+            && arController.isRunning
+            && arController.isTrackingNormal
+            && liveHit != nil
     }
 
     var isComplete: Bool { pointA != nil && pointB != nil }
@@ -82,12 +92,7 @@ final class RulerSession {
 
     private func beginSession() {
         work?.cancel()
-        pointA = nil
-        pointB = nil
-        liveHit = nil
-        missedHit = false
-        surfaceReady = usesMockData
-        mockSeed = 0
+        resetMeasurementState()
 
         if usesMockData {
             phase = .measuring
@@ -103,8 +108,7 @@ final class RulerSession {
                 fail(String(localized: "scan.error.permission"))
                 return
             }
-            // Wait briefly for ARContainerView.attach — same race Measure avoids by
-            // not enabling + until tracking has a camera frame.
+            // Wait briefly for ARContainerView.attach.
             for _ in 0..<30 {
                 guard !Task.isCancelled else { return }
                 if arController.hasAttachedView { break }
@@ -125,7 +129,7 @@ final class RulerSession {
                 }
                 refreshLiveCursor()
             }
-            try? await Task.sleep(for: .milliseconds(33)) // ~30 Hz like Measure’s live tape
+            try? await Task.sleep(for: .milliseconds(33)) // ~30 Hz live tape
         }
     }
 
@@ -135,20 +139,32 @@ final class RulerSession {
             surfaceReady = true
             return
         }
-        guard let hit = arController.raycastSurfaceHit(at: nil) else {
+
+        guard let raw = arController.raycastSurfaceHit(at: nil) else {
             liveHit = nil
-            // Keep last surfaceReady true once we've seen a plane so UI doesn't flicker.
             return
         }
-        liveHit = hit
-        if hit.hasPlane || arController.triangleCount > 400 {
-            surfaceReady = true
+
+        var candidate = raw
+        // Keep the draft on the first surface near edges/corners (MeasureWithAR).
+        if pointA != nil, pointB == nil, let plane = firstPlane {
+            let snapped = RulerGeometry.snapToPlane(raw.position, plane: plane)
+            candidate = SurfaceHit(position: snapped, normal: plane.normal, hasPlane: raw.hasPlane)
         }
+
+        liveHit = RulerGeometry.smooth(previous: liveHit, next: candidate)
+        // Any stable hit (plane or mesh) means the reticle is usable.
+        surfaceReady = true
     }
 
-    /// Places a point at the current center reticle (Measure + button) or a tap location.
+    /// Places a point at the current center reticle (Measure + button).
+    /// Always consumes the smoothed live candidate so placement matches the preview.
     func placePoint(at viewPoint: CGPoint? = nil) {
         guard phase == .measuring else { return }
+        if !usesMockData, !arController.isTrackingNormal {
+            missedHit = true
+            return
+        }
 
         let hit: SurfaceHit?
         if usesMockData {
@@ -157,9 +173,14 @@ final class RulerSession {
             let y = (viewPoint.map { Float($0.y) } ?? 200) / 800
             hit = SurfaceHit(position: SIMD3(x, 1.2 - y, -2.0), normal: SIMD3(0, 0, 1), hasPlane: true)
         } else if let viewPoint {
-            hit = arController.raycastSurfaceHit(at: viewPoint)
+            // Rare path: explicit screen point (kept for tests / future tap edit).
+            hit = arController.raycastSurfaceHit(at: viewPoint).map { raw in
+                guard pointA != nil, pointB == nil, let plane = firstPlane else { return raw }
+                let snapped = RulerGeometry.snapToPlane(raw.position, plane: plane)
+                return SurfaceHit(position: snapped, normal: plane.normal, hasPlane: raw.hasPlane)
+            }
         } else {
-            hit = liveHit ?? arController.raycastSurfaceHit(at: nil)
+            hit = liveHit
         }
 
         guard let hit else {
@@ -169,16 +190,22 @@ final class RulerSession {
         missedHit = false
         surfaceReady = true
 
-        if pointA == nil {
+        if pointA == nil || pointB != nil {
+            // Fresh first point (or restart after a completed line).
             pointA = hit.position
             pointB = nil
-        } else if pointB == nil {
-            pointB = hit.position
+            firstPlane = RulerGeometry.Plane(position: hit.position, normal: hit.normal)
         } else {
-            // Measure: after a completed line, + starts a new measurement from a fresh first point.
-            pointA = hit.position
-            pointB = nil
+            let placed: SIMD3<Float>
+            if let plane = firstPlane {
+                placed = RulerGeometry.snapToPlane(hit.position, plane: plane)
+            } else {
+                placed = hit.position
+            }
+            pointB = placed
         }
+
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     func undo() {
@@ -187,14 +214,13 @@ final class RulerSession {
             pointB = nil
         } else if pointA != nil {
             pointA = nil
+            firstPlane = nil
+            liveHit = nil
         }
     }
 
     func clear() {
-        pointA = nil
-        pointB = nil
-        missedHit = false
-        mockSeed = 0
+        resetMeasurementState()
     }
 
     func cancel() {
@@ -202,12 +228,17 @@ final class RulerSession {
         work = nil
         arController.stop()
         phase = .idle
+        resetMeasurementState()
+    }
+
+    private func resetMeasurementState() {
         pointA = nil
         pointB = nil
         liveHit = nil
         missedHit = false
-        surfaceReady = false
+        surfaceReady = usesMockData
         mockSeed = 0
+        firstPlane = nil
     }
 
     private func fail(_ message: String) {
@@ -215,8 +246,6 @@ final class RulerSession {
         work = nil
         arController.stop()
         phase = .failed(message)
-        pointA = nil
-        pointB = nil
-        liveHit = nil
+        resetMeasurementState()
     }
 }
