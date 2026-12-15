@@ -57,4 +57,24 @@ final class RulerGeometryTests: XCTestCase {
         XCTAssertEqual(b.y, 1, accuracy: 1e-5)
         XCTAssertEqual(simd_distance(a, b), 0.6, accuracy: 1e-4)
     }
+
+    func testOppositeWallsAreNotSameSurface() {
+        let wallA = RulerGeometry.Plane(position: .zero, normal: SIMD3(0, 0, 1))
+        // Parallel opposite wall faces the other way.
+        XCTAssertFalse(RulerGeometry.isSameSurface(hitNormal: SIMD3(0, 0, -1), plane: wallA))
+        XCTAssertNil(
+            RulerGeometry.snapToPlaneIfSameSurface(
+                SIMD3(0, 1, -3),
+                hitNormal: SIMD3(0, 0, -1),
+                plane: wallA
+            )
+        )
+        // Same wall micro-jitter still snaps.
+        let snapped = RulerGeometry.snapToPlaneIfSameSurface(
+            SIMD3(0.5, 1.2, 0.02),
+            hitNormal: SIMD3(0, 0, 1),
+            plane: wallA
+        )
+        XCTAssertEqual(try XCTUnwrap(snapped).z, 0, accuracy: 1e-5)
+    }
 }

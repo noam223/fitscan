@@ -111,6 +111,12 @@ final class ARScanController {
         arView?.project(world)
     }
 
+    /// AR view pixel size — used to map `projectToView` into SwiftUI overlay space.
+    var viewSize: CGSize? {
+        guard let arView, arView.bounds.width > 1, arView.bounds.height > 1 else { return nil }
+        return arView.bounds.size
+    }
+
     /// Center reticle in AR view coordinates (used when marking via the button).
     var reticlePoint: CGPoint? {
         guard let arView else { return nil }
@@ -356,6 +362,7 @@ final class ARScanController {
     var hasAttachedView: Bool { false }
     var cameraWorldPosition: SIMD3<Float>? { nil }
     var reticlePoint: CGPoint? { nil }
+    var viewSize: CGSize? { nil }
 
     func start(onFailure: @escaping (String) -> Void) {
         onFailure(String(localized: "scan.no_lidar.message"))

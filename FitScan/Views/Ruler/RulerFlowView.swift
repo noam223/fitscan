@@ -30,14 +30,11 @@ struct RulerFlowView: View {
         GeometryReader { geometry in
             ZStack {
                 viewfinder
-                    .ignoresSafeArea()
 
-                // Distance pill only — the tape + markers live in RealityKit world space
-                // so they cannot drift from the points (MeasureWithAR / TBXark pattern).
+                // Same full-bleed space as the AR view so project() maps 1:1 onto the pill.
                 RulerDistanceLabel(session: session)
                     .allowsHitTesting(false)
 
-                // Screen-center aim aid; the yellow surface ring is drawn in 3D on the hit.
                 MeasureReticle(locked: session.liveHit != nil || session.usesMockData)
                     .allowsHitTesting(false)
 
@@ -50,6 +47,7 @@ struct RulerFlowView: View {
                 .padding(.top, 8)
                 .padding(.bottom, max(12, geometry.safeAreaInsets.bottom > 0 ? 4 : 16))
             }
+            .ignoresSafeArea()
         }
     }
 
@@ -104,7 +102,6 @@ struct RulerFlowView: View {
 
             Spacer(minLength: 12)
 
-            // Balance the close button so coaching stays centered.
             Color.clear.frame(width: 40, height: 40)
         }
         .padding(.top, 4)
@@ -229,7 +226,6 @@ struct RulerFlowView: View {
             context.stroke(Path(wall), with: .color(.white.opacity(0.55)), lineWidth: 1.5)
         }
         .background(Color(white: 0.12))
-        .ignoresSafeArea()
     }
 }
 
@@ -250,7 +246,7 @@ private struct MeasureReticle: View {
     }
 }
 
-/// Screen-space distance pill, anchored to the midpoint of the world-space tape.
+/// Screen-space distance pill, locked to the visible midpoint of the world tape.
 private struct RulerDistanceLabel: View {
     let session: RulerSession
 
@@ -268,7 +264,7 @@ private struct RulerDistanceLabel: View {
                         .padding(.vertical, 5)
                         .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                        .position(x: mid.x, y: mid.y - 18)
+                        .position(x: mid.x, y: mid.y - 22)
                 }
             }
         }
@@ -277,23 +273,82 @@ private struct RulerDistanceLabel: View {
 
     private func labelAnchor(in size: CGSize) -> CGPoint? {
         guard let start = session.pointA else { return nil }
-        let end: SIMD3<Float>?
-        if let pointB = session.pointB {
-            end = pointB
-        } else {
-            end = session.liveHit?.position
-        }
-        guard let end else { return nil }
+        let endWorld: SIMD3<Float>? = session.pointB ?? session.liveHit?.position
+        guard let endWorld else { return nil }
 
-        let midWorld = (start + end) / 2
         if session.usesMockData {
-            let x = CGFloat(midWorld.x * 500)
-            let y = CGFloat((1.2 - midWorld.y) * 800)
-            return CGPoint(
-                x: min(size.width - 8, max(8, x)),
-                y: min(size.height - 8, max(8, y))
-            )
+            let a = mockProject(start, in: size)
+            let b = mockProject(endWorld, in: size)
+            return visibleMidpoint(from: a, to: b, in: size)
         }
-        return session.arController.projectToView(midWorld)
+
+        guard let aAR = session.arController.projectToView(start),
+              let bAR = session.arController.projectToView(endWorld),
+              let arSize = session.arController.viewSize,
+              arSize.width > 1, arSize.height > 1
+        else { return nil }
+
+        // Map ARView pixels → this overlay (same full-bleed frame, but sizes can differ a frame).
+        let a = CGPoint(x: aAR.x / arSize.width * size.width, y: aAR.y / arSize.height * size.height)
+        let b = CGPoint(x: bAR.x / arSize.width * size.width, y: bAR.y / arSize.height * size.height)
+        return visibleMidpoint(from: a, to: b, in: size)
+    }
+
+    private func mockProject(_ world: SIMD3<Float>, in size: CGSize) -> CGPoint {
+        CGPoint(
+            x: min(size.width - 8, max(8, CGFloat(world.x * 500))),
+            y: min(size.height - 8, max(8, CGFloat((1.2 - world.y) * 800)))
+        )
+    }
+
+    /// Midpoint of the segment clipped to the screen so the pill stays on the visible tape.
+    private func visibleMidpoint(from a: CGPoint, to b: CGPoint, in size: CGSize) -> CGPoint? {
+        let inset: CGFloat = 28
+        let rect = CGRect(
+            x: inset,
+            y: inset,
+            width: max(0, size.width - inset * 2),
+            height: max(0, size.height - inset * 2)
+        )
+        guard let (start, end) = clipSegment(a, b, to: rect) else {
+            // Both ends off-screen but segment may still cross — fall back to center.
+            return CGPoint(x: size.width / 2, y: size.height / 2)
+        }
+        return CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+    }
+
+    private func clipSegment(_ a: CGPoint, _ b: CGPoint, to rect: CGRect) -> (CGPoint, CGPoint)? {
+        // Liang–Barsky style parametric clip.
+        var t0: CGFloat = 0
+        var t1: CGFloat = 1
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+
+        func clip(_ p: CGFloat, _ q: CGFloat) -> Bool {
+            if abs(p) < .ulpOfOne {
+                return q >= 0
+            }
+            let r = q / p
+            if p < 0 {
+                if r > t1 { return false }
+                if r > t0 { t0 = r }
+            } else {
+                if r < t0 { return false }
+                if r < t1 { t1 = r }
+            }
+            return true
+        }
+
+        guard clip(-dx, a.x - rect.minX),
+              clip(dx, rect.maxX - a.x),
+              clip(-dy, a.y - rect.minY),
+              clip(dy, rect.maxY - a.y),
+              t0 <= t1
+        else { return nil }
+
+        return (
+            CGPoint(x: a.x + t0 * dx, y: a.y + t0 * dy),
+            CGPoint(x: a.x + t1 * dx, y: a.y + t1 * dy)
+        )
     }
 }

@@ -25,6 +25,28 @@ enum RulerGeometry {
         return point - offset * unit
     }
 
+    /// True when `hitNormal` faces the same way as `plane` (same wall/floor).
+    /// Uses a *signed* dot so opposite parallel walls (dot ≈ -1) are not treated as same.
+    static func isSameSurface(hitNormal: SIMD3<Float>, plane: Plane, minAlignment: Float = 0.9) -> Bool {
+        simd_dot(normalizeSafe(hitNormal), normalizeSafe(plane.normal)) >= minAlignment
+    }
+
+    /// Projects onto `plane` only for same-surface hits within `planeSnapTolerance`.
+    /// Opposite/perpendicular walls (room width) are left alone so the tape doesn't collapse.
+    static func snapToPlaneIfSameSurface(
+        _ point: SIMD3<Float>,
+        hitNormal: SIMD3<Float>,
+        plane: Plane
+    ) -> SIMD3<Float>? {
+        guard isSameSurface(hitNormal: hitNormal, plane: plane) else { return nil }
+        let unit = normalizeSafe(plane.normal)
+        let offset = simd_dot(point - plane.position, unit)
+        // Far along the normal ⇒ a different parallel face (or deep miss), not micro-noise.
+        guard abs(offset) < planeSnapTolerance else { return nil }
+        guard abs(offset) > .ulpOfOne else { return point }
+        return point - offset * unit
+    }
+
     /// Projects `point` onto `plane` when the offset is within `planeSnapTolerance`.
     /// Returns the original point when already on-plane or too far to trust.
     static func snapToPlane(_ point: SIMD3<Float>, plane: Plane) -> SIMD3<Float> {

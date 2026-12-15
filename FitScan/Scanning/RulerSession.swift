@@ -166,26 +166,30 @@ final class RulerSession {
             rawSamples.removeFirst(rawSamples.count - Self.rawSampleLimit)
         }
 
-        var candidate = raw
-        if pointA != nil, pointB == nil, let plane = firstPlane {
-            let snapped = RulerGeometry.snapToPlane(raw.position, plane: plane)
-            candidate = SurfaceHit(position: snapped, normal: plane.normal, hasPlane: raw.hasPlane)
-        }
+        // Same-surface only: never pull a parallel/side wall hit back onto point A's plane
+        // (that collapsed wall-to-wall tapes when the ray grazed another face).
+        let candidate = sameSurfaceCandidate(from: raw) ?? raw
 
         // Preview stays smoothed; placement uses `precisionPlacementHit` (not this).
         liveHit = RulerGeometry.smooth(previous: liveHit, next: candidate)
         surfaceReady = true
     }
 
+    private func sameSurfaceCandidate(from hit: SurfaceHit) -> SurfaceHit? {
+        guard pointA != nil, pointB == nil, let plane = firstPlane else { return nil }
+        guard let snapped = RulerGeometry.snapToPlaneIfSameSurface(
+            hit.position,
+            hitNormal: hit.normal,
+            plane: plane
+        ) else { return nil }
+        return SurfaceHit(position: snapped, normal: plane.normal, hasPlane: hit.hasPlane)
+    }
+
     /// Locked placement for +: plane-first raycast, else stable median of recent raw hits.
     /// Never places the smoothed preview pose — that lag was a common ~cm bias vs Measure.
     private func precisionPlacementHit(at viewPoint: CGPoint?) -> SurfaceHit? {
         if let precise = arController.raycastPrecisionHit(at: viewPoint) {
-            if pointA != nil, pointB == nil, let plane = firstPlane {
-                let snapped = RulerGeometry.snapToPlane(precise.position, plane: plane)
-                return SurfaceHit(position: snapped, normal: plane.normal, hasPlane: precise.hasPlane)
-            }
-            return precise
+            return sameSurfaceCandidate(from: precise) ?? precise
         }
 
         let positions = rawSamples.map(\.position)
@@ -193,15 +197,8 @@ final class RulerSession {
            let median = RulerGeometry.medianPosition(positions) {
             let normal = RulerGeometry.averageNormal(rawSamples.map(\.normal))
             let hasPlane = rawSamples.contains(where: \.hasPlane)
-            var hit = SurfaceHit(position: median, normal: normal, hasPlane: hasPlane)
-            if pointA != nil, pointB == nil, let plane = firstPlane {
-                hit = SurfaceHit(
-                    position: RulerGeometry.snapToPlane(median, plane: plane),
-                    normal: plane.normal,
-                    hasPlane: hasPlane
-                )
-            }
-            return hit
+            let hit = SurfaceHit(position: median, normal: normal, hasPlane: hasPlane)
+            return sameSurfaceCandidate(from: hit) ?? hit
         }
 
         return liveHit
@@ -247,10 +244,13 @@ final class RulerSession {
             firstPlane = RulerGeometry.Plane(position: hit.position, normal: hit.normal)
             rawSamples.removeAll(keepingCapacity: true)
         } else {
-            // Lock both ends onto the first plane so out-of-plane noise doesn't inflate length.
-            if let plane = firstPlane {
-                pointA = RulerGeometry.projectOntoPlane(pointA ?? hit.position, plane: plane)
-                pointB = RulerGeometry.projectOntoPlane(hit.position, plane: plane)
+            // Keep opposite walls intact. Only micro-refine when B is on the same surface as A.
+            if let plane = firstPlane,
+               RulerGeometry.isSameSurface(hitNormal: hit.normal, plane: plane),
+               let snapped = RulerGeometry.snapToPlaneIfSameSurface(
+                hit.position, hitNormal: hit.normal, plane: plane
+               ) {
+                pointB = snapped
             } else {
                 pointB = hit.position
             }
