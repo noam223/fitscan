@@ -88,6 +88,12 @@ struct ScanGuide: View {
                 .font(.title3.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+            if let tip = surfaceTip {
+                Text(tip)
+                    .font(Field.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             switch session.phase {
             case .idle, .coaching:
                 if session.usesMockData { scenarios }
@@ -113,6 +119,18 @@ struct ScanGuide: View {
         .buttonStyle(FieldButtonStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Field.inset)
+    }
+
+    private var surfaceTip: String? {
+        guard !session.usesMockData else { return nil }
+        switch session.phase {
+        case .idle, .coaching, .capturing:
+            return String(localized: "scan.tip.mirrors")
+        case .markEdges:
+            return String(localized: "scan.mark_tip")
+        default:
+            return nil
+        }
     }
 
     private var scenarios: some View {

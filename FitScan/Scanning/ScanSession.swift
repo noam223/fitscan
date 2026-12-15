@@ -79,6 +79,11 @@ final class ScanSession {
     /// The bar tracks the minimum scene mesh for marking, not coverage or accuracy.
     let meshTarget = 1_200
 
+    /// World hits already confirmed, in mark order (BL → BR → TR → TL).
+    var markedWorldCornersInOrder: [SIMD3<Float>] {
+        [bottomLeftHit, bottomRightHit, topRightHit, topLeftHit].compactMap { $0 }
+    }
+
     var canMarkEdges: Bool {
         arController.isTrackingNormal && arController.triangleCount >= meshTarget
     }
@@ -229,7 +234,8 @@ final class ScanSession {
             coverageScore: arController.coverageScore,
             trackingNormal: arController.isTrackingNormal,
             durationSeconds: elapsedSeconds,
-            skirting: estimateSkirting(vertices: mesh.vertices, left: left, right: right)
+            skirting: estimateSkirting(vertices: mesh.vertices, left: left, right: right),
+            cameraPosition: arController.cameraWorldPosition
         )
 
         arController.stop()

@@ -16,6 +16,10 @@ struct ScanViewfinder: View {
                     session.markEdge(at: point)
                 }
                 .allowsHitTesting(session.phase == .markEdges)
+                if session.phase == .markEdges {
+                    LiveCornerFrameOverlay(session: session)
+                        .allowsHitTesting(false)
+                }
                 if session.arController.isRunning {
                     Image(systemName: "scope")
                         .font(.system(size: 36, weight: .light))
@@ -53,6 +57,61 @@ struct ScanViewfinder: View {
             return true
         default:
             return false
+        }
+    }
+}
+
+/// Projects confirmed world corners into the live viewfinder and connects them into a frame.
+private struct LiveCornerFrameOverlay: View {
+    let session: ScanSession
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { _ in
+            Canvas { context, size in
+                let marked = session.markedWorldCornersInOrder.compactMap {
+                    session.arController.projectToView($0)
+                }
+                let reticle = CGPoint(x: size.width / 2, y: size.height / 2)
+                CornerFrameDrawing.draw(
+                    in: &context,
+                    marked: marked,
+                    rubberBand: marked.count < 4 ? reticle : nil,
+                    closeFrame: marked.count == 4
+                )
+            }
+        }
+    }
+}
+
+private enum CornerFrameDrawing {
+    static func draw(
+        in context: inout GraphicsContext,
+        marked: [CGPoint],
+        rubberBand: CGPoint?,
+        closeFrame: Bool
+    ) {
+        guard !marked.isEmpty else { return }
+
+        var frame = Path()
+        frame.move(to: marked[0])
+        for point in marked.dropFirst() {
+            frame.addLine(to: point)
+        }
+        if let rubberBand {
+            frame.addLine(to: rubberBand)
+        } else if closeFrame, marked.count >= 2 {
+            frame.addLine(to: marked[0])
+        }
+        context.stroke(
+            frame,
+            with: .color(Field.mint.opacity(0.95)),
+            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+        )
+
+        for point in marked {
+            let dot = CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12)
+            context.fill(Path(ellipseIn: dot), with: .color(Field.mint))
+            context.stroke(Path(ellipseIn: dot.insetBy(dx: -3, dy: -3)), with: .color(.white.opacity(0.85)), lineWidth: 1.5)
         }
     }
 }
@@ -177,11 +236,17 @@ private struct WallDrawing: View {
                 context.stroke(skirting, with: .color(.white.opacity(0.8)), lineWidth: 2)
             }
 
-            // Already-confirmed corners.
-            for step in EdgeMarkStep.allCases where step.rawValue < markedCount {
-                let p = cornerPoint(step)
-                let done = CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14)
-                context.fill(Path(ellipseIn: done), with: .color(Field.mint))
+            // Growing frame: BL → BR → TR → TL as corners are confirmed.
+            let markedPoints = EdgeMarkStep.allCases
+                .filter { $0.rawValue < markedCount }
+                .map(cornerPoint)
+            if !markedPoints.isEmpty {
+                CornerFrameDrawing.draw(
+                    in: &context,
+                    marked: markedPoints,
+                    rubberBand: marking.map(cornerPoint),
+                    closeFrame: markedCount >= 4
+                )
             }
 
             if let marking {

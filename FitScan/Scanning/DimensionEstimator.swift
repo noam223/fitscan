@@ -27,6 +27,8 @@ struct WallEstimateInput {
     var trackingNormal: Bool
     var durationSeconds: Double
     var skirting: SkirtingInfo
+    /// Used to keep the wall face nearest the phone and reject mirror phantoms behind glass.
+    var cameraPosition: SIMD3<Float>?
 
     var left: SIMD3<Float> { (corners.bottomLeft + corners.topLeft) / 2 }
     var right: SIMD3<Float> { (corners.bottomRight + corners.topRight) / 2 }
@@ -68,17 +70,27 @@ struct DimensionEstimator {
         guard input.vertices.count >= 80 else { return .failure(.insufficientMesh) }
         guard input.triangleCount >= 400 else { return .failure(.insufficientMesh) }
 
-        let c = input.corners
+        let reconciled = MeshGeometry.reconcileCorners(input.corners)
+        let c = reconciled.corners
         let bottomSpan = simd_distance(c.bottomLeft, c.bottomRight)
         let topSpan = simd_distance(c.topLeft, c.topRight)
         guard bottomSpan >= 0.05, topSpan >= 0.05 else { return .failure(.edgesTooClose) }
 
-        let mid = (input.left + input.right) / 2
+        let mid = (c.bottomLeft + c.bottomRight + c.topLeft + c.topRight) / 4
         let fitRadius = max(0.5, max(bottomSpan, topSpan) * 1.15)
         let fitSeeds = [c.bottomLeft, c.bottomRight, c.topLeft, c.topRight]
         var fitPoints = input.vertices.filter { simd_distance($0, mid) <= fitRadius }
         fitPoints.append(contentsOf: fitSeeds)
-        guard let fitted = MeshGeometry.fitPlane(points: fitPoints.count >= 40 ? fitPoints : input.vertices + fitSeeds) else {
+        let planeSource = fitPoints.count >= 40 ? fitPoints : input.vertices + fitSeeds
+        let fitted: (plane: Plane3D, rmsMeters: Float, rejectedRatio: Float)
+        if let robust = MeshGeometry.fitPlaneRejectingDepthOutliers(
+            points: planeSource,
+            camera: input.cameraPosition
+        ) {
+            fitted = robust
+        } else if let basic = MeshGeometry.fitPlane(points: planeSource) {
+            fitted = (basic.plane, basic.rmsMeters, 0)
+        } else {
             return .failure(.planeFitFailed)
         }
 
@@ -91,7 +103,11 @@ struct DimensionEstimator {
             return .failure(.edgesTooClose)
         }
 
-        let strip = MeshGeometry.filterWallStrip(vertices: input.vertices, frame: frame)
+        let strip = MeshGeometry.filterWallStrip(
+            vertices: input.vertices,
+            frame: frame,
+            planeToleranceMeters: 0.05
+        )
         let meshExtent = MeshGeometry.heightExtentMeters(strip: strip, frame: frame)
 
         let bl = MeshGeometry.toLocal(fitted.plane.project(c.bottomLeft), frame: frame)
@@ -107,10 +123,27 @@ struct DimensionEstimator {
             return .failure(.edgesTooClose)
         }
 
-        let widthMeters = (widthBottom + widthTop) / 2
+        var widthMeters = (widthBottom + widthTop) / 2
         let heightMeters = (heightLeft + heightRight) / 2
         let heightMin = min(bl.y, br.y, tl.y, tr.y)
         let heightMax = max(bl.y, br.y, tl.y, tr.y)
+
+        // Mirror / wrong-corner hits often stretch width; mesh mid-band is a sanity check.
+        var usedMeshWidth = false
+        if let meshWidth = MeshGeometry.meshWidthMeters(
+            strip: strip,
+            frame: frame,
+            bandCenterY: (heightMin + heightMax) / 2
+        ) {
+            let delta = abs(meshWidth - widthMeters)
+            if delta >= 0.04, delta <= 0.25 {
+                widthMeters = (widthMeters + meshWidth) / 2
+                usedMeshWidth = true
+            } else if delta > 0.25, meshWidth >= 0.3 {
+                widthMeters = meshWidth
+                usedMeshWidth = true
+            }
+        }
 
         guard let analysis = profiler.analyzeWall(
             vertices: input.vertices,
@@ -143,6 +176,9 @@ struct DimensionEstimator {
         } else if widthSpreadMm > 25 || heightSpreadMm > 30 {
             uncertainty += 2
         }
+        if reconciled.projectedCount > 0 { uncertainty += 3 }
+        if fitted.rejectedRatio > 0.18 { uncertainty += 2 }
+        if usedMeshWidth { uncertainty += 2 }
         let conf = confidence(for: uncertainty)
         let heightUncertainty = uncertainty + 1
 

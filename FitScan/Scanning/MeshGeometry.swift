@@ -69,6 +69,145 @@ enum MeshGeometry {
         return (Plane3D(normal: n, point: centroid), rms)
     }
 
+    /// Plane fit that rejects deep phantom clusters (mirrors / glass reflections) and keeps the
+    /// densest face nearest the camera.
+    static func fitPlaneRejectingDepthOutliers(
+        points: [SIMD3<Float>],
+        camera: SIMD3<Float>?,
+        inlierMeters: Float = 0.04
+    ) -> (plane: Plane3D, rmsMeters: Float, rejectedRatio: Float)? {
+        guard let seed = fitPlane(points: points) else { return nil }
+        var plane = seed.plane
+        if let camera, plane.signedDistance(camera) < 0 {
+            plane = Plane3D(normal: -plane.normal, point: plane.point)
+        }
+
+        let distances = points.map { plane.signedDistance($0) }
+        guard let faceCenter = densestDepthBand(distances, binMeters: 0.025, preferNearZero: true) else {
+            return (seed.plane, seed.rmsMeters, 0)
+        }
+
+        let inliers = zip(points, distances).compactMap { point, distance -> SIMD3<Float>? in
+            abs(distance - faceCenter) <= inlierMeters ? point : nil
+        }
+        let rejectedRatio = 1 - Float(inliers.count) / Float(max(points.count, 1))
+        guard let refined = fitPlane(points: inliers.count >= 40 ? inliers : points) else {
+            return (seed.plane, seed.rmsMeters, rejectedRatio)
+        }
+
+        var refinedPlane = refined.plane
+        if let camera, refinedPlane.signedDistance(camera) < 0 {
+            refinedPlane = Plane3D(normal: -refinedPlane.normal, point: refinedPlane.point)
+        }
+        return (refinedPlane, refined.rmsMeters, rejectedRatio)
+    }
+
+    /// If one corner landed through a mirror / wrong depth, snap it onto the plane of the other three.
+    static func reconcileCorners(
+        _ corners: WallCornerHits,
+        outlierMeters: Float = 0.045
+    ) -> (corners: WallCornerHits, projectedCount: Int) {
+        let points = [
+            corners.bottomLeft,
+            corners.bottomRight,
+            corners.topRight,
+            corners.topLeft
+        ]
+
+        var bestIndex: Int?
+        var bestPlane: Plane3D?
+        var bestResidual: Float = .greatestFiniteMagnitude
+
+        for leaveOut in 0..<4 {
+            let trio = points.enumerated().compactMap { $0.offset == leaveOut ? nil : $0.element }
+            guard let plane = planeFromThreePoints(trio[0], trio[1], trio[2]) else { continue }
+            let residual = trio.map { abs(plane.signedDistance($0)) }.max() ?? .greatestFiniteMagnitude
+            let orphan = abs(plane.signedDistance(points[leaveOut]))
+            if residual < 0.02, orphan > outlierMeters, orphan < bestResidual {
+                bestResidual = orphan
+                bestIndex = leaveOut
+                bestPlane = plane
+            }
+        }
+
+        guard let index = bestIndex, let plane = bestPlane else {
+            return (corners, 0)
+        }
+
+        var fixed = points
+        fixed[index] = plane.project(points[index])
+        return (
+            WallCornerHits(
+                bottomLeft: fixed[0],
+                bottomRight: fixed[1],
+                topRight: fixed[2],
+                topLeft: fixed[3]
+            ),
+            1
+        )
+    }
+
+    static func planeFromThreePoints(
+        _ a: SIMD3<Float>,
+        _ b: SIMD3<Float>,
+        _ c: SIMD3<Float>
+    ) -> Plane3D? {
+        let normal = simd_cross(b - a, c - a)
+        guard simd_length(normal) > 1e-6 else { return nil }
+        return Plane3D(normal: simd_normalize(normal), point: a)
+    }
+
+    /// Mid-band mesh width inside the wall strip — cross-check against corner spans.
+    static func meshWidthMeters(
+        strip: [SIMD3<Float>],
+        frame: WallFrame,
+        bandCenterY: Float,
+        bandHalfHeight: Float = 0.12
+    ) -> Float? {
+        let band = strip.compactMap { point -> Float? in
+            let local = toLocal(point, frame: frame)
+            guard abs(local.y - bandCenterY) <= bandHalfHeight, abs(local.z) <= 0.05 else { return nil }
+            return local.x
+        }
+        guard band.count >= 20 else { return nil }
+        let sorted = band.sorted()
+        let low = sorted[sorted.count / 20]
+        let high = sorted[(sorted.count * 19) / 20]
+        let width = high - low
+        return width >= 0.2 ? width : nil
+    }
+
+    /// Densest histogram bin; when `preferNearZero` is set, prefer bins closest to 0 among near-tied peaks
+    /// so mirror phantoms farther along the normal lose to the real wall face.
+    static func densestDepthBand(
+        _ values: [Float],
+        binMeters: Float,
+        preferNearZero: Bool
+    ) -> Float? {
+        guard !values.isEmpty, binMeters > 0 else { return nil }
+        var bins: [Int: (count: Int, sum: Float)] = [:]
+        for value in values {
+            let key = Int((value / binMeters).rounded(.down))
+            let entry = bins[key] ?? (0, 0)
+            bins[key] = (entry.count + 1, entry.sum + value)
+        }
+        guard let peakCount = bins.values.map(\.count).max() else { return nil }
+        let candidates = bins.filter { $0.value.count * 2 >= peakCount }
+        let best = candidates.max { lhs, rhs in
+            if lhs.value.count != rhs.value.count {
+                return lhs.value.count < rhs.value.count
+            }
+            if preferNearZero {
+                let l = abs(lhs.value.sum / Float(lhs.value.count))
+                let r = abs(rhs.value.sum / Float(rhs.value.count))
+                return l > r
+            }
+            return false
+        }
+        guard let winner = best?.value else { return nil }
+        return winner.sum / Float(winner.count)
+    }
+
     /// Build a gravity-aligned wall frame from left/right hits and a fitted plane.
     static func makeWallFrame(
         left: SIMD3<Float>,

@@ -173,6 +173,8 @@
 "scan.step.edges" = "Edges";
 "scan.step.profile" = "Profile";
 "scan.coaching" = "Face the wall in good light.";
+"scan.tip.mirrors" = "Cover or avoid mirrors and glossy glass — reflections can shift LiDAR hits by several centimeters.";
+"scan.mark_tip" = "Mark the plaster corners of the opening, not the mirror glass or frame.";
 "scan.start" = "Start scan";
 "scan.cancel" = "Cancel";
 "scan.retry" = "Try again";
