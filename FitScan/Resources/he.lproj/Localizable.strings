@@ -42,6 +42,7 @@
 "ruler.mock.coaching" = "מצב הדגמה — לחצו + פעמיים לתרגול";
 "ruler.calibrating" = "המצלמה עולה…";
 "ruler.find_surface" = "המשיכו להזיז את האייפון";
+"ruler.lock_plane" = "החזיקו יציב עד שהמשטח יינעל";
 "ruler.start" = "התחלת סרגל";
 "ruler.mock.start" = "התחלת סרגל הדגמה";
 "ruler.mark_a" = "לחצו + לנקודת ההתחלה";

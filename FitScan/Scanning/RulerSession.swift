@@ -31,6 +31,9 @@ final class RulerSession {
     private var mockSeed: Float = 0
     /// Plane locked by the first point — second point snaps onto it near edges/corners.
     @ObservationIgnored private var firstPlane: RulerGeometry.Plane?
+    /// Recent *raw* raycast positions (TBXark FocusSquare-style) for median lock on +.
+    @ObservationIgnored private var rawSamples: [SurfaceHit] = []
+    private static let rawSampleLimit = 10
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let world = RulerWorldRenderer()
 
@@ -76,6 +79,8 @@ final class RulerSession {
             return "ruler.calibrating"
         case .measuring:
             if !usesMockData, !surfaceReady { return "ruler.find_surface" }
+            // Prefer a locked ARKit plane before placing — closes ~cm gaps vs Measure.
+            if !usesMockData, liveHit?.hasPlane != true { return "ruler.lock_plane" }
             if pointA == nil { return "ruler.mark_a" }
             if pointB == nil { return "ruler.mark_b" }
             return "ruler.measured"
@@ -152,7 +157,13 @@ final class RulerSession {
 
         guard let raw = arController.raycastSurfaceHit(at: nil) else {
             liveHit = nil
+            rawSamples.removeAll(keepingCapacity: true)
             return
+        }
+
+        rawSamples.append(raw)
+        if rawSamples.count > Self.rawSampleLimit {
+            rawSamples.removeFirst(rawSamples.count - Self.rawSampleLimit)
         }
 
         var candidate = raw
@@ -161,8 +172,39 @@ final class RulerSession {
             candidate = SurfaceHit(position: snapped, normal: plane.normal, hasPlane: raw.hasPlane)
         }
 
+        // Preview stays smoothed; placement uses `precisionPlacementHit` (not this).
         liveHit = RulerGeometry.smooth(previous: liveHit, next: candidate)
         surfaceReady = true
+    }
+
+    /// Locked placement for +: plane-first raycast, else stable median of recent raw hits.
+    /// Never places the smoothed preview pose — that lag was a common ~cm bias vs Measure.
+    private func precisionPlacementHit(at viewPoint: CGPoint?) -> SurfaceHit? {
+        if let precise = arController.raycastPrecisionHit(at: viewPoint) {
+            if pointA != nil, pointB == nil, let plane = firstPlane {
+                let snapped = RulerGeometry.snapToPlane(precise.position, plane: plane)
+                return SurfaceHit(position: snapped, normal: plane.normal, hasPlane: precise.hasPlane)
+            }
+            return precise
+        }
+
+        let positions = rawSamples.map(\.position)
+        if RulerGeometry.samplesAreStable(positions),
+           let median = RulerGeometry.medianPosition(positions) {
+            let normal = RulerGeometry.averageNormal(rawSamples.map(\.normal))
+            let hasPlane = rawSamples.contains(where: \.hasPlane)
+            var hit = SurfaceHit(position: median, normal: normal, hasPlane: hasPlane)
+            if pointA != nil, pointB == nil, let plane = firstPlane {
+                hit = SurfaceHit(
+                    position: RulerGeometry.snapToPlane(median, plane: plane),
+                    normal: plane.normal,
+                    hasPlane: hasPlane
+                )
+            }
+            return hit
+        }
+
+        return liveHit
     }
 
     private func syncWorldOverlay() {
@@ -175,7 +217,6 @@ final class RulerSession {
     }
 
     /// Places a point at the current center reticle (Measure + button).
-    /// Always consumes the smoothed live candidate so placement matches the preview.
     func placePoint(at viewPoint: CGPoint? = nil) {
         guard phase == .measuring else { return }
         if !usesMockData, !arController.isTrackingNormal {
@@ -189,14 +230,8 @@ final class RulerSession {
             let x = (viewPoint.map { Float($0.x) } ?? mockSeed * 180) / 500
             let y = (viewPoint.map { Float($0.y) } ?? 200) / 800
             hit = SurfaceHit(position: SIMD3(x, 1.2 - y, -2.0), normal: SIMD3(0, 0, 1), hasPlane: true)
-        } else if let viewPoint {
-            hit = arController.raycastSurfaceHit(at: viewPoint).map { raw in
-                guard pointA != nil, pointB == nil, let plane = firstPlane else { return raw }
-                let snapped = RulerGeometry.snapToPlane(raw.position, plane: plane)
-                return SurfaceHit(position: snapped, normal: plane.normal, hasPlane: raw.hasPlane)
-            }
         } else {
-            hit = liveHit
+            hit = precisionPlacementHit(at: viewPoint)
         }
 
         guard let hit else {
@@ -210,16 +245,20 @@ final class RulerSession {
             pointA = hit.position
             pointB = nil
             firstPlane = RulerGeometry.Plane(position: hit.position, normal: hit.normal)
+            rawSamples.removeAll(keepingCapacity: true)
         } else {
-            let placed: SIMD3<Float>
+            // Lock both ends onto the first plane so out-of-plane noise doesn't inflate length.
             if let plane = firstPlane {
-                placed = RulerGeometry.snapToPlane(hit.position, plane: plane)
+                pointA = RulerGeometry.projectOntoPlane(pointA ?? hit.position, plane: plane)
+                pointB = RulerGeometry.projectOntoPlane(hit.position, plane: plane)
             } else {
-                placed = hit.position
+                pointB = hit.position
             }
-            pointB = placed
+            rawSamples.removeAll(keepingCapacity: true)
         }
 
+        // Snap the live preview to the locked point so the 3D tape doesn't jump after +.
+        liveHit = hit
         syncWorldOverlay()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
@@ -258,6 +297,7 @@ final class RulerSession {
         surfaceReady = usesMockData
         mockSeed = 0
         firstPlane = nil
+        rawSamples.removeAll(keepingCapacity: true)
     }
 
     private func fail(_ message: String) {

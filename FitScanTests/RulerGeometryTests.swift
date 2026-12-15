@@ -32,4 +32,29 @@ final class RulerGeometryTests: XCTestCase {
         let snapped = RulerGeometry.smooth(previous: a, next: jump)
         XCTAssertEqual(snapped.position.x, 1, accuracy: 1e-6)
     }
+
+    func testMedianAndStabilityRejectOutliers() {
+        let tight: [SIMD3<Float>] = [
+            SIMD3(1.00, 1.00, 0),
+            SIMD3(1.005, 1.002, 0.001),
+            SIMD3(0.997, 0.999, -0.001),
+            SIMD3(1.002, 1.001, 0),
+        ]
+        XCTAssertTrue(RulerGeometry.samplesAreStable(tight))
+        let median = try XCTUnwrap(RulerGeometry.medianPosition(tight))
+        XCTAssertEqual(median.x, 1.001, accuracy: 0.01)
+
+        let loose = tight + [SIMD3(1.20, 1.00, 0)]
+        XCTAssertFalse(RulerGeometry.samplesAreStable(loose))
+    }
+
+    func testProjectOntoPlaneRemovesCentimeterBias() {
+        let plane = RulerGeometry.Plane(position: SIMD3(0, 1, 0), normal: SIMD3(0, 1, 0))
+        // 3 cm above the shelf — the bias we kept seeing vs Apple Measure.
+        let a = RulerGeometry.projectOntoPlane(SIMD3(0.2, 1.03, -1.0), plane: plane)
+        let b = RulerGeometry.projectOntoPlane(SIMD3(0.8, 0.98, -1.0), plane: plane)
+        XCTAssertEqual(a.y, 1, accuracy: 1e-5)
+        XCTAssertEqual(b.y, 1, accuracy: 1e-5)
+        XCTAssertEqual(simd_distance(a, b), 0.6, accuracy: 1e-4)
+    }
 }

@@ -140,6 +140,19 @@ final class ARScanController {
         return raycastMeshSurfaceHit(at: viewPoint)
     }
 
+    /// Final placement hit: prefer locked ARKit planes only (Apple Measure accuracy path).
+    /// Falls back to the live/estimated chain only when no plane is available yet.
+    func raycastPrecisionHit(at viewPoint: CGPoint?) -> SurfaceHit? {
+        if let hit = raycastHit(
+            at: viewPoint,
+            targets: [.existingPlaneGeometry, .existingPlaneInfinite],
+            alignments: [.any]
+        ) {
+            return hit
+        }
+        return raycastSurfaceHit(at: viewPoint)
+    }
+
     private func raycastHit(
         at viewPoint: CGPoint?,
         targets: [ARRaycastQuery.Target],
@@ -352,6 +365,7 @@ final class ARScanController {
     func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? { nil }
     func raycastSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? { nil }
     func raycastSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? { nil }
+    func raycastPrecisionHit(at viewPoint: CGPoint?) -> SurfaceHit? { nil }
     func cameraRay(at viewPoint: CGPoint?) -> CornerRay? { nil }
     func projectToView(_ world: SIMD3<Float>) -> CGPoint? { nil }
     @discardableResult

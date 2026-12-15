@@ -10,10 +10,19 @@ enum RulerGeometry {
     static let smoothingFactor: Float = 0.25
     /// Above this jump (m) we abandon smoothing and jump straight to the new pose.
     static let smoothingSnapThreshold: Float = 0.05
+    /// Max spread (m) among recent samples before we distrust the median lock.
+    static let sampleStability: Float = 0.015
 
     struct Plane {
         var position: SIMD3<Float>
         var normal: SIMD3<Float>
+    }
+
+    /// Always projects onto the plane (no tolerance gate) — used to lock a finished segment.
+    static func projectOntoPlane(_ point: SIMD3<Float>, plane: Plane) -> SIMD3<Float> {
+        let unit = normalizeSafe(plane.normal)
+        let offset = simd_dot(point - plane.position, unit)
+        return point - offset * unit
     }
 
     /// Projects `point` onto `plane` when the offset is within `planeSnapTolerance`.
@@ -25,6 +34,35 @@ enum RulerGeometry {
             return point
         }
         return point - offset * unit
+    }
+
+    /// Component-wise median — same idea as TBXark FocusSquare averaging, but robust to outliers.
+    static func medianPosition(_ points: [SIMD3<Float>]) -> SIMD3<Float>? {
+        guard !points.isEmpty else { return nil }
+        let xs = points.map(\.x).sorted()
+        let ys = points.map(\.y).sorted()
+        let zs = points.map(\.z).sorted()
+        let mid = points.count / 2
+        if points.count % 2 == 0 {
+            return SIMD3(
+                (xs[mid - 1] + xs[mid]) / 2,
+                (ys[mid - 1] + ys[mid]) / 2,
+                (zs[mid - 1] + zs[mid]) / 2
+            )
+        }
+        return SIMD3(xs[mid], ys[mid], zs[mid])
+    }
+
+    /// True when recent samples are tight enough to trust a median lock (~1.5 cm).
+    static func samplesAreStable(_ points: [SIMD3<Float>], maxSpread: Float = sampleStability) -> Bool {
+        guard points.count >= 3, let median = medianPosition(points) else { return false }
+        return points.allSatisfy { simd_distance($0, median) <= maxSpread }
+    }
+
+    /// Average of unit normals (renormalized).
+    static func averageNormal(_ normals: [SIMD3<Float>]) -> SIMD3<Float> {
+        let sum = normals.reduce(SIMD3<Float>.zero, +)
+        return normalizeSafe(sum)
     }
 
     /// Exponentially smooths position (and normal) to kill per-frame raycast jitter,
