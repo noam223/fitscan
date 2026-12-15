@@ -9,10 +9,13 @@ struct ScanResult: Equatable {
     var skirting: SkirtingInfo
     var capture: CaptureMetadata
     var isMock: Bool
+    /// Localization keys explaining how to tighten ± on a retake.
+    var improvementTips: [String]
 
     init(width: DimensionMm, height: DimensionMm, depth: DimensionMm,
          profileSamples: [ProfileSample], skirting: SkirtingInfo,
-         capture: CaptureMetadata, isMock: Bool) {
+         capture: CaptureMetadata, isMock: Bool,
+         improvementTips: [String] = []) {
         let source: DimensionSource = isMock ? .demo : .lidar
         self.width = width.attributed(to: source)
         self.height = height.attributed(to: source)
@@ -22,6 +25,7 @@ struct ScanResult: Equatable {
         if skirting.present { self.skirting.source = source }
         self.capture = capture
         self.isMock = isMock
+        self.improvementTips = improvementTips
     }
 
     static func mockDemo() -> ScanResult {

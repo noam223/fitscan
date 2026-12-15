@@ -109,11 +109,14 @@ struct MeshProfiler {
         trackingNormal: Bool,
         triangleCount: Int
     ) -> Int {
+        // Residual of the wall face, plus small penalties — do not double-count a crude
+        // triangle/8000 proxy as “coverage” (that falsely marked clean scans as ±20 low).
         var u = planeRmsMm + 2.0
-        if coverageRatio < 0.5 { u += 3 }
-        if coverageRatio < 0.3 { u += 3 }
+        if coverageRatio < 0.35 { u += 2 }
+        if coverageRatio < 0.22 { u += 2 }
         if !trackingNormal { u += 2 }
-        if triangleCount < 2_000 { u += 2 }
+        if triangleCount < 1_500 { u += 2 }
+        else if triangleCount < 3_500 { u += 1 }
         // Large residuals must not be hidden by a presentation cap.
         return max(3, Int(u.rounded()))
     }

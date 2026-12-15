@@ -105,10 +105,12 @@ struct ScanGuide: View {
                 }
                 .disabled(session.phase == .idle)
             case .capturing where !session.usesMockData:
+                liveQualityMeter
                 meshProgress
                 Button("scan.mark_edges") { session.beginMarking() }
                     .disabled(!session.canMarkEdges)
             case .markEdges:
+                if !session.usesMockData { liveQualityMeter }
                 edgeControls
             default:
                 if !reduceMotion && session.phase == .sampleProfile {
@@ -156,6 +158,36 @@ struct ScanGuide: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text("scan.mock.scenario"))
         .accessibilityValue(Text(LocalizedStringKey(session.mockScenario.localizationKey)))
+    }
+
+    private var liveQualityMeter: some View {
+        let quality = session.liveQuality
+        let label = String(format: String(localized: "scan.quality.percent"), locale: .current, quality.percent)
+        let tint: Color = quality.percent >= 75 ? Field.mint : (quality.percent >= 45 ? Field.amber : .orange)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(label)
+                    .font(.headline.monospacedDigit())
+                Spacer()
+                Text(quality.percent >= 75
+                     ? String(localized: "scan.quality.band.good")
+                     : quality.percent >= 45
+                        ? String(localized: "scan.quality.band.fair")
+                        : String(localized: "scan.quality.band.poor"))
+                    .font(Field.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+            }
+            ProgressView(value: Double(quality.percent), total: 100)
+                .tint(tint)
+                .animation(reduceMotion ? nil : .linear(duration: 0.2), value: quality.percent)
+            if let tipKey = quality.tipKey {
+                Text(LocalizedStringKey(tipKey))
+                    .font(Field.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var meshProgress: some View {

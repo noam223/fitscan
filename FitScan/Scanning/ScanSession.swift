@@ -76,12 +76,20 @@ final class ScanSession {
     private var startedAt: Date?
     @ObservationIgnored private var work: Task<Void, Never>?
 
-    /// The bar tracks the minimum scene mesh for marking, not coverage or accuracy.
-    let meshTarget = 1_200
+    /// Minimum mesh before corner marking is unlocked.
+    let meshTarget = LiveScanQuality.minimumTriangles
 
     /// World hits already confirmed, in mark order (BL → BR → TR → TL).
     var markedWorldCornersInOrder: [SIMD3<Float>] {
         [bottomLeftHit, bottomRightHit, topRightHit, topLeftHit].compactMap { $0 }
+    }
+
+    /// Live quality % + tip while capturing / marking (before final ±).
+    var liveQuality: LiveScanQuality {
+        LiveScanQuality.live(
+            triangles: arController.triangleCount,
+            trackingNormal: arController.isTrackingNormal || usesMockData
+        )
     }
 
     var canMarkEdges: Bool {

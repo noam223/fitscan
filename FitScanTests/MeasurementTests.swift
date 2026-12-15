@@ -29,6 +29,20 @@ final class MeasurementTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(value, 24)
     }
 
+    func testGoodCoverageDoesNotGetFalseLowFromThinMeshProxy() {
+        // Previously min(coverage, triangles/8000) forced ±20 “low” on clean walls.
+        let value = MeshProfiler().uncertaintyMm(planeRmsMm: 4, coverageRatio: 0.7,
+                                                 trackingNormal: true, triangleCount: 2_200)
+        XCTAssertLessThanOrEqual(value, 8)
+    }
+
+    func testLiveQualityEncouragesDenserMesh() {
+        let thin = LiveScanQuality.live(triangles: 1_300, trackingNormal: true)
+        let dense = LiveScanQuality.live(triangles: 5_200, trackingNormal: true)
+        XCTAssertLessThan(thin.percent, dense.percent)
+        XCTAssertEqual(dense.tipKey, "scan.quality.tip.ready")
+    }
+
     @MainActor
     func testDemoEditReloadAndExport() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

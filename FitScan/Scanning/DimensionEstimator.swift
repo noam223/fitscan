@@ -129,33 +129,44 @@ struct DimensionEstimator {
         let heightMax = max(bl.y, br.y, tl.y, tr.y)
 
         // Mirror / wrong-corner hits often stretch width; mesh mid-band is a sanity check.
-        var usedMeshWidth = false
+        var meshWidthDeltaMm = 0.0
         if let meshWidth = MeshGeometry.meshWidthMeters(
             strip: strip,
             frame: frame,
             bandCenterY: (heightMin + heightMax) / 2
         ) {
             let delta = abs(meshWidth - widthMeters)
+            meshWidthDeltaMm = Double(delta * MeshGeometry.metersToMm)
             if delta >= 0.04, delta <= 0.25 {
                 widthMeters = (widthMeters + meshWidth) / 2
-                usedMeshWidth = true
             } else if delta > 0.25, meshWidth >= 0.3 {
                 widthMeters = meshWidth
-                usedMeshWidth = true
             }
         }
+
+        let stripRmsMeters: Float = {
+            guard strip.count >= 20 else { return fitted.rmsMeters }
+            var sumSq: Float = 0
+            for point in strip {
+                let d = fitted.plane.signedDistance(point)
+                sumSq += d * d
+            }
+            return sqrt(sumSq / Float(strip.count))
+        }()
+        let planeRmsMeters = min(fitted.rmsMeters, stripRmsMeters)
 
         guard let analysis = profiler.analyzeWall(
             vertices: input.vertices,
             frame: frame,
-            planeRmsMeters: fitted.rmsMeters,
+            planeRmsMeters: planeRmsMeters,
             heightMinMeters: meshExtent?.minY ?? heightMin,
             heightMaxMeters: meshExtent?.maxY ?? heightMax
         ) else {
             return .failure(.poorCoverage)
         }
 
-        if analysis.coverageRatio < 0.25 || input.coverageScore < 0.12 {
+        // Reject only when the wall strip itself is empty — not the crude triangle/8000 proxy.
+        if analysis.coverageRatio < 0.22 {
             return .failure(.poorCoverage)
         }
 
@@ -164,7 +175,7 @@ struct DimensionEstimator {
 
         var uncertainty = profiler.uncertaintyMm(
             planeRmsMm: analysis.residualRmsMm,
-            coverageRatio: min(analysis.coverageRatio, max(input.coverageScore, 0.01)),
+            coverageRatio: analysis.coverageRatio,
             trackingNormal: input.trackingNormal,
             triangleCount: input.triangleCount
         )
@@ -176,11 +187,27 @@ struct DimensionEstimator {
         } else if widthSpreadMm > 25 || heightSpreadMm > 30 {
             uncertainty += 2
         }
-        if reconciled.projectedCount > 0 { uncertainty += 3 }
-        if fitted.rejectedRatio > 0.18 { uncertainty += 2 }
-        if usedMeshWidth { uncertainty += 2 }
+        if reconciled.projectedCount > 0 { uncertainty += 2 }
+        if fitted.rejectedRatio > 0.25 { uncertainty += 2 }
+        if meshWidthDeltaMm > 80 { uncertainty += 2 }
         let conf = confidence(for: uncertainty)
         let heightUncertainty = uncertainty + 1
+
+        var tips: [String] = []
+        if input.triangleCount < 3_500 { tips.append(ScanImprovementTip.moreMesh.localizationKey) }
+        if analysis.coverageRatio < 0.45 { tips.append(ScanImprovementTip.coverCorners.localizationKey) }
+        if !input.trackingNormal { tips.append(ScanImprovementTip.keepSteady.localizationKey) }
+        if reconciled.projectedCount > 0 || fitted.rejectedRatio > 0.25 || meshWidthDeltaMm > 80 {
+            tips.append(ScanImprovementTip.avoidMirrors.localizationKey)
+        }
+        if reconciled.projectedCount > 0 { tips.append(ScanImprovementTip.remakeCorners.localizationKey) }
+        if widthSpreadMm > 25 || heightSpreadMm > 30 {
+            tips.append(ScanImprovementTip.cornerSpread.localizationKey)
+        }
+        if conf == .low, tips.isEmpty {
+            tips.append(ScanImprovementTip.moreMesh.localizationKey)
+            tips.append(ScanImprovementTip.coverCorners.localizationKey)
+        }
 
         let result = ScanResult(
             width: DimensionMm(valueMm: widthMm, uncertaintyMm: uncertainty, confidence: conf),
@@ -193,7 +220,8 @@ struct DimensionEstimator {
             profileSamples: analysis.samples,
             skirting: input.skirting,
             capture: .current(duration: input.durationSeconds, triangles: input.triangleCount),
-            isMock: false
+            isMock: false,
+            improvementTips: tips
         )
         return .success(result)
     }

@@ -72,6 +72,22 @@ struct ScanFlowView: View {
                     FieldNotice(text: String(localized: "scan.mock_banner"), warning: true)
                 }
                 DimensionReadings(width: result.width, height: result.height, depth: result.depth)
+                if result.width.confidence == .low || result.height.confidence == .low {
+                    FieldNotice(text: String(localized: "scan.finished.low_confidence"), warning: true)
+                }
+                if !result.improvementTips.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("scan.finished.improve_title")
+                            .font(.headline)
+                        ForEach(result.improvementTips, id: \.self) { key in
+                            Label(LocalizedStringKey(key), systemImage: "lightbulb")
+                                .font(Field.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
                 if result.skirting.present, let clearance = result.skirting.clearanceHintMm {
                     FieldNotice(text: String(format: String(localized: "scan.finished.skirting"),
                                              locale: .current, clearance))
