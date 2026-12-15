@@ -42,35 +42,12 @@ final class RulerGeometryTests: XCTestCase {
         XCTAssertEqual(simd_distance(a, b), 0.6, accuracy: 1e-4)
     }
 
-    func testRefineMeshHitFitsLocalPlaneAndProjects() {
-        // Flat wall at z = 0 with a slightly noisy triangle hit.
-        var nearby: [SIMD3<Float>] = []
-        for x in stride(from: Float(-0.05), through: 0.05, by: 0.02) {
-            for y in stride(from: Float(0.9), through: 1.1, by: 0.02) {
-                nearby.append(SIMD3(x, y, 0))
-            }
-        }
-        let camera = SIMD3<Float>(0, 1, 1)
-        let refined = RulerGeometry.refineMeshHit(
-            position: SIMD3(0.01, 1.0, 0.008),
-            triangleNormal: SIMD3(0, 0, 1),
-            nearbyPoints: nearby,
-            camera: camera
-        )
-        XCTAssertTrue(refined.hasPlane)
-        XCTAssertEqual(refined.position.z, 0, accuracy: 1e-3)
-        XCTAssertGreaterThan(simd_dot(refined.normal, SIMD3(0, 0, 1)), 0.95)
-    }
-
-    func testRefineMeshHitFallsBackWhenNeighborhoodSparse() {
-        let refined = RulerGeometry.refineMeshHit(
-            position: SIMD3(0, 1, -2),
-            triangleNormal: SIMD3(0, 0, 1),
-            nearbyPoints: [SIMD3(0, 1, -2)],
-            camera: SIMD3(0, 1, 0)
-        )
-        XCTAssertFalse(refined.hasPlane)
-        XCTAssertEqual(refined.position.z, -2, accuracy: 1e-6)
+    func testOnlySameFacingSurfaceCountsAsSame() {
+        let wall = RulerGeometry.Plane(position: .zero, normal: SIMD3(0, 0, 1))
+        XCTAssertTrue(RulerGeometry.isSameSurface(hitNormal: SIMD3(0.05, 0, 1), plane: wall))
+        // Opposite wall faces back toward us; adjoining wall is perpendicular.
+        XCTAssertFalse(RulerGeometry.isSameSurface(hitNormal: SIMD3(0, 0, -1), plane: wall))
+        XCTAssertFalse(RulerGeometry.isSameSurface(hitNormal: SIMD3(1, 0, 0), plane: wall))
     }
 
     func testHitRangeRejectsHorizonGhosts() {

@@ -35,7 +35,7 @@ struct RulerFlowView: View {
                 RulerDistanceLabel(session: session)
                     .allowsHitTesting(false)
 
-                MeasureReticle(locked: session.liveHit != nil || session.usesMockData)
+                MeasureReticle(locked: session.liveHitIsFresh || session.usesMockData)
                     .allowsHitTesting(false)
 
                 VStack(spacing: 0) {

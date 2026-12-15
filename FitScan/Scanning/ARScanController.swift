@@ -80,6 +80,9 @@ final class ARScanController {
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
             config.frameSemantics.insert(.sceneDepth)
         }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.smoothedSceneDepth) {
+            config.frameSemantics.insert(.smoothedSceneDepth)
+        }
 
         let box = ARSessionDelegateBox(onFailure: onFailure)
         sessionDelegateBox = box
@@ -124,7 +127,6 @@ final class ARScanController {
     }
 
     /// Wall-scan mark: ARKit vertical planes first, then any plane, then LiDAR mesh.
-    /// Unchanged for this pass — Ruler uses `raycastSurfaceHit` (mesh-only) instead.
     func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? {
         if let hit = raycastPlaneHit(
             at: viewPoint,
@@ -143,26 +145,123 @@ final class ARScanController {
         return raycastMeshSurfaceHit(at: viewPoint)?.position
     }
 
-    /// Ruler / calibration hits — LiDAR mesh triangle, refined with a local mesh plane.
     func raycastSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? {
         raycastSurfaceHit(at: viewPoint)?.position
     }
 
     /// Indoor sanity: never trust hits farther than this from the camera (metres).
     static let maxHitDistanceMeters: Float = 8
-    /// Neighborhood radius for PCA plane fit around a mesh hit (metres).
-    static let localPlaneRadiusMeters: Float = 0.08
+    /// A detected ARKit plane replaces the depth hit only when it agrees this closely.
+    static let planeAgreementMeters: Float = 0.03
+    /// Screen offset (points) of the extra depth samples used to estimate the surface normal.
+    static let normalSampleOffsetPoints: CGFloat = 24
 
-    /// LiDAR-first Ruler hit: mesh ray → local plane fit for normal + micro-stable position.
+    /// Ruler hit, like the iPhone Measure app on LiDAR devices: read the depth under the reticle
+    /// every frame (no waiting for mesh or plane detection), prefer a detected plane when it
+    /// agrees with that depth, and fall back to plane raycasts only where depth has nothing.
     func raycastSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? {
-        guard let raw = raycastMeshSurfaceHit(at: viewPoint) else { return nil }
-        let nearby = nearbyMeshVertices(around: raw.position, radius: Self.localPlaneRadiusMeters)
-        return RulerGeometry.refineMeshHit(
-            position: raw.position,
-            triangleNormal: raw.normal,
-            nearbyPoints: nearby,
-            camera: cameraWorldPosition
+        guard let arView, isRunning, let frame = arView.session.currentFrame else { return nil }
+        let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+
+        if let depthHit = depthSurfaceHit(at: point, in: arView, frame: frame) {
+            if let plane = raycastPlaneHit(at: point, targets: [.existingPlaneGeometry], alignments: [.any]),
+               simd_distance(plane.position, depthHit.position) < Self.planeAgreementMeters {
+                return plane
+            }
+            return depthHit
+        }
+        return raycastPlaneHit(
+            at: point,
+            targets: [.existingPlaneGeometry, .estimatedPlane],
+            alignments: [.any]
         )
+    }
+
+    private func depthSurfaceHit(at point: CGPoint, in arView: ARView, frame: ARFrame) -> SurfaceHit? {
+        guard let center = depthWorldPoint(at: point, in: arView, frame: frame) else { return nil }
+        let camera = frame.camera.transform.translation
+        let toCamera = camera - center
+        var normal = simd_length(toCamera) > 1e-6 ? simd_normalize(toCamera) : SIMD3<Float>(0, 0, 1)
+
+        let offset = Self.normalSampleOffsetPoints
+        if let right = depthWorldPoint(at: CGPoint(x: point.x + offset, y: point.y), in: arView, frame: frame),
+           let down = depthWorldPoint(at: CGPoint(x: point.x, y: point.y + offset), in: arView, frame: frame) {
+            let cross = simd_cross(right - center, down - center)
+            if simd_length(cross) > 1e-8 {
+                var unit = simd_normalize(cross)
+                if simd_dot(unit, toCamera) < 0 { unit = -unit }
+                normal = unit
+            }
+        }
+        return SurfaceHit(position: center, normal: normal, hasPlane: false)
+    }
+
+    /// World point under a view point from the LiDAR depth map (median of a small patch).
+    private func depthWorldPoint(at point: CGPoint, in arView: ARView, frame: ARFrame) -> SIMD3<Float>? {
+        guard let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth,
+              let ray = arView.ray(through: point)
+        else { return nil }
+        let viewSize = arView.bounds.size
+        guard viewSize.width > 1, viewSize.height > 1 else { return nil }
+
+        let orientation = arView.window?.windowScene?.interfaceOrientation ?? .portrait
+        let viewToImage = frame.displayTransform(for: orientation, viewportSize: viewSize).inverted()
+        let normalized = CGPoint(x: point.x / viewSize.width, y: point.y / viewSize.height)
+            .applying(viewToImage)
+        guard (0...1).contains(normalized.x), (0...1).contains(normalized.y),
+              let depth = Self.medianDepth(depthData, at: normalized)
+        else { return nil }
+
+        // Depth is along the camera's forward axis, not along the ray.
+        let column = frame.camera.transform.columns.2
+        let forward = -SIMD3<Float>(column.x, column.y, column.z)
+        let direction = simd_normalize(ray.direction)
+        let cosine = simd_dot(direction, forward)
+        guard cosine > 0.2 else { return nil }
+        let distance = depth / cosine
+        guard RulerGeometry.isHitInRange(distanceFromCamera: distance, maxMeters: Self.maxHitDistanceMeters) else {
+            return nil
+        }
+        return ray.origin + direction * distance
+    }
+
+    /// Median depth (metres) of medium/high-confidence pixels in a 5×5 patch.
+    private static func medianDepth(_ data: ARDepthData, at normalized: CGPoint) -> Float? {
+        let depthMap = data.depthMap
+        CVPixelBufferLockBaseAddress(depthMap, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(depthMap, .readOnly) }
+        guard let depthBase = CVPixelBufferGetBaseAddress(depthMap) else { return nil }
+        let width = CVPixelBufferGetWidth(depthMap)
+        let height = CVPixelBufferGetHeight(depthMap)
+        let depthRowBytes = CVPixelBufferGetBytesPerRow(depthMap)
+
+        let confidenceMap = data.confidenceMap
+        if let confidenceMap { CVPixelBufferLockBaseAddress(confidenceMap, .readOnly) }
+        defer { if let confidenceMap { CVPixelBufferUnlockBaseAddress(confidenceMap, .readOnly) } }
+        let confidenceBase = confidenceMap.flatMap { CVPixelBufferGetBaseAddress($0) }
+        let confidenceRowBytes = confidenceMap.map { CVPixelBufferGetBytesPerRow($0) } ?? 0
+        let minConfidence = UInt8(ARConfidenceLevel.medium.rawValue)
+
+        let cx = min(width - 1, max(0, Int(normalized.x * CGFloat(width))))
+        let cy = min(height - 1, max(0, Int(normalized.y * CGFloat(height))))
+        let radius = 2
+        var samples: [Float] = []
+        samples.reserveCapacity(25)
+
+        for y in max(0, cy - radius)...min(height - 1, cy + radius) {
+            let depthRow = depthBase.advanced(by: y * depthRowBytes).assumingMemoryBound(to: Float32.self)
+            let confidenceRow = confidenceBase?
+                .advanced(by: y * confidenceRowBytes)
+                .assumingMemoryBound(to: UInt8.self)
+            for x in max(0, cx - radius)...min(width - 1, cx + radius) {
+                if let confidenceRow, confidenceRow[x] < minConfidence { continue }
+                let value = depthRow[x]
+                if value.isFinite, value > 0.05 { samples.append(value) }
+            }
+        }
+        guard samples.count >= 5 else { return nil }
+        samples.sort()
+        return samples[samples.count / 2]
     }
 
     private func raycastPlaneHit(
@@ -249,29 +348,6 @@ final class ARScanController {
         }
         guard let bestPoint else { return nil }
         return SurfaceHit(position: bestPoint, normal: bestNormal, hasPlane: false)
-    }
-
-    /// World-space mesh vertices within `radius` of `center` (for local PCA plane fit).
-    private func nearbyMeshVertices(around center: SIMD3<Float>, radius: Float) -> [SIMD3<Float>] {
-        guard let frame = arView?.session.currentFrame else { return [] }
-        let radiusSq = radius * radius
-        var points: [SIMD3<Float>] = []
-        points.reserveCapacity(64)
-
-        for case let mesh as ARMeshAnchor in frame.anchors {
-            let source = mesh.geometry.vertices
-            let transform = mesh.transform
-            for index in 0..<source.count {
-                let local = Self.vertex(at: index, from: source)
-                let world4 = transform * SIMD4<Float>(local.x, local.y, local.z, 1)
-                let world = SIMD3<Float>(world4.x, world4.y, world4.z)
-                let delta = world - center
-                if simd_dot(delta, delta) <= radiusSq {
-                    points.append(world)
-                }
-            }
-        }
-        return points
     }
 
     /// Möller–Trumbore; returns distance along the ray or nil.

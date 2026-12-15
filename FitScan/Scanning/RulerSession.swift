@@ -11,16 +11,18 @@ enum RulerPhase: Equatable {
     case failed(String)
 }
 
-/// LiDAR-first two-point ruler: mesh ray hit + local plane fit, smooth cursor,
-/// place the previewed candidate, micro-snap onto the first-point local plane (~2 cm).
+/// Two-point ruler on LiDAR depth under the reticle: smooth cursor, place the previewed
+/// candidate, micro-snap onto point A's surface (~2 cm) when B is on the same face.
 @Observable
 @MainActor
 final class RulerSession {
     private(set) var phase: RulerPhase = .idle
     private(set) var pointA: SIMD3<Float>?
     private(set) var pointB: SIMD3<Float>?
-    /// Live hit under the center reticle (smoothed; updates continuously while measuring).
+    /// Live hit under the center reticle (smoothed). Held through short misses so the tape
+    /// doesn't vanish while turning; `liveHitIsFresh` says whether it's current.
     private(set) var liveHit: SurfaceHit?
+    private(set) var liveHitIsFresh = false
     private(set) var missedHit = false
     private(set) var surfaceReady = false
 
@@ -28,8 +30,11 @@ final class RulerSession {
     let arController = ARScanController()
 
     private var mockSeed: Float = 0
-    /// Local mesh plane of point A — later hits within ~2 cm micro-snap onto it.
+    /// Surface of point A — later same-face hits within ~2 cm micro-snap onto it.
     @ObservationIgnored private var firstPlane: RulerGeometry.Plane?
+    @ObservationIgnored private var lastFreshHitAt: Date?
+    /// How long the last hit keeps the reticle "locked" after depth drops out.
+    private static let hitGraceSeconds: TimeInterval = 0.5
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let world = RulerWorldRenderer()
 
@@ -62,6 +67,7 @@ final class RulerSession {
             && arController.isRunning
             && arController.isTrackingNormal
             && liveHit != nil
+            && liveHitIsFresh
     }
 
     var isComplete: Bool { pointA != nil && pointB != nil }
@@ -73,8 +79,7 @@ final class RulerSession {
         case .calibrating:
             return "ruler.calibrating"
         case .measuring:
-            // Mesh must fill under the reticle — no ARKit-plane lock step.
-            if !usesMockData, !surfaceReady || liveHit == nil { return "ruler.find_surface" }
+            if !usesMockData, !surfaceReady || !liveHitIsFresh { return "ruler.find_surface" }
             if pointA == nil { return "ruler.mark_a" }
             if pointB == nil { return "ruler.mark_b" }
             return "ruler.measured"
@@ -145,25 +150,33 @@ final class RulerSession {
     private func refreshLiveCursor() {
         if usesMockData {
             liveHit = SurfaceHit(position: SIMD3(0, 1, -2), normal: SIMD3(0, 0, 1), hasPlane: true)
+            liveHitIsFresh = true
             surfaceReady = true
             return
         }
 
         guard let raw = arController.raycastSurfaceHit(at: nil) else {
-            liveHit = nil
+            // Keep the last hit (and the tape) on screen; just stop allowing placement.
+            let withinGrace = lastFreshHitAt.map { Date().timeIntervalSince($0) < Self.hitGraceSeconds } ?? false
+            liveHitIsFresh = withinGrace && liveHit != nil
+            if pointA == nil, !withinGrace { liveHit = nil }
             return
         }
 
-        var candidate = raw
-        if let plane = firstPlane, pointA != nil, pointB == nil {
-            let snapped = RulerGeometry.snapToPlane(raw.position, plane: plane)
-            if snapped != raw.position {
-                candidate = SurfaceHit(position: snapped, normal: plane.normal, hasPlane: raw.hasPlane)
-            }
-        }
-
-        liveHit = RulerGeometry.smooth(previous: liveHit, next: candidate)
+        liveHit = RulerGeometry.smooth(previous: liveHit, next: snappedToFirstSurface(raw))
+        liveHitIsFresh = true
+        lastFreshHitAt = Date()
         surfaceReady = true
+    }
+
+    /// Same-face micro-snap onto point A's surface while placing B.
+    private func snappedToFirstSurface(_ hit: SurfaceHit) -> SurfaceHit {
+        guard let plane = firstPlane, pointA != nil, pointB == nil,
+              RulerGeometry.isSameSurface(hitNormal: hit.normal, plane: plane)
+        else { return hit }
+        let snapped = RulerGeometry.snapToPlane(hit.position, plane: plane)
+        guard snapped != hit.position else { return hit }
+        return SurfaceHit(position: snapped, normal: plane.normal, hasPlane: hit.hasPlane)
     }
 
     private func syncWorldOverlay() {
@@ -190,19 +203,9 @@ final class RulerSession {
             let y = (viewPoint.map { Float($0.y) } ?? 200) / 800
             hit = SurfaceHit(position: SIMD3(x, 1.2 - y, -2.0), normal: SIMD3(0, 0, 1), hasPlane: true)
         } else if let viewPoint {
-            guard var raw = arController.raycastSurfaceHit(at: viewPoint) else {
-                missedHit = true
-                return
-            }
-            if let plane = firstPlane, pointA != nil, pointB == nil {
-                let snapped = RulerGeometry.snapToPlane(raw.position, plane: plane)
-                if snapped != raw.position {
-                    raw = SurfaceHit(position: snapped, normal: plane.normal, hasPlane: raw.hasPlane)
-                }
-            }
-            hit = raw
+            hit = arController.raycastSurfaceHit(at: viewPoint).map(snappedToFirstSurface)
         } else {
-            hit = liveHit
+            hit = liveHitIsFresh ? liveHit : nil
         }
 
         guard let hit else {
@@ -255,6 +258,8 @@ final class RulerSession {
         pointA = nil
         pointB = nil
         liveHit = nil
+        liveHitIsFresh = false
+        lastFreshHitAt = nil
         missedHit = false
         surfaceReady = usesMockData
         mockSeed = 0
