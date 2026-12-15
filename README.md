@@ -1,6 +1,8 @@
-# FitScan
+# DimScan
 
 iOS app that measures rooms with **LiDAR + ARKit** for furniture / closet / joinery installers.
+
+App display name: **DimScan** · Bundle ID: `com.dimscan.app` (Xcode target/scheme still `FitScan`).
 
 - Hierarchy: **Project → Room → Wall**
 - Critical dims with honest **± mm** and confidence
@@ -71,8 +73,8 @@ You do **not** need a paid Apple Developer account to verify the project compile
 
 1. Create a free [Codemagic](https://codemagic.io) account.
 2. Push this repo to GitHub / GitLab / Bitbucket and connect it in Codemagic.
-3. Run workflow **`FitScan Simulator (Free)`** (`ios-simulator` in `codemagic.yaml`).
-4. Download the `FitScan-simulator.zip` artifact if the build is green.
+3. Run workflow **`DimScan Simulator (Free)`** (`ios-simulator` in `codemagic.yaml`).
+4. Download the `DimScan-simulator.zip` artifact if the build is green.
 
 No certificates, no App Store Connect, no paid team.
 
@@ -93,11 +95,11 @@ Push to GitHub → Actions runs [`.github/workflows/ios-simulator.yml`](.github/
 
 ## Cloud IPA later (Paid)
 
-Workflow **`FitScan IPA (Paid)`** in `codemagic.yaml`:
+Workflow **`DimScan IPA (Paid)`** in `codemagic.yaml`:
 
 1. Enroll in [Apple Developer Program](https://developer.apple.com/programs/).
-2. In Codemagic: Apple team, certs/profiles for `com.fitscan.app`, App Store Connect API key.
-3. Align integration name `app_store_connect: FitScan` with Codemagic UI.
+2. In Codemagic: Apple team, certs/profiles for `com.dimscan.app`, App Store Connect API key.
+3. Align integration name `app_store_connect: DimScan` with Codemagic UI.
 4. Run `ios-ipa` → IPA / TestFlight.
 
 This product builds an **IPA**, not an Android APK.
@@ -107,7 +109,7 @@ This product builds an **IPA**, not an Android APK.
 ```json
 {
   "schemaVersion": 1,
-  "app": "FitScan",
+  "app": "DimScan",
   "exportedAt": "ISO-8601",
   "project": {
     "id": "...",

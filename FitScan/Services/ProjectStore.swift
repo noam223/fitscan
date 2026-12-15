@@ -28,7 +28,7 @@ final class ProjectStore {
     /// Nonisolated so default path resolution is safe from any init context.
     nonisolated private static func makeDefaultStoreURL() -> URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = support.appendingPathComponent("FitScan", isDirectory: true)
+        let dir = support.appendingPathComponent("DimScan", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("projects.json")
     }

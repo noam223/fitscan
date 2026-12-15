@@ -1,5 +1,5 @@
 #!/bin/sh
-# Xcode Cloud: generate FitScan.xcodeproj from project.yml after clone.
+# Xcode Cloud: generate FitScan.xcodeproj (DimScan app) from project.yml after clone.
 set -euo pipefail
 cd "$CI_PRIMARY_REPOSITORY_PATH"
 

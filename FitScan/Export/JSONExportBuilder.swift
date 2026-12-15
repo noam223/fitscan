@@ -10,7 +10,7 @@ enum JSONExportBuilder {
 
         return FitScanExportDocument(
             schemaVersion: FitScanExportDocument.schemaVersion,
-            app: "FitScan",
+            app: "DimScan",
             exportedAt: DateFormatters.iso8601.string(from: Date()),
             project: ExportProject(
                 id: project.id.uuidString,

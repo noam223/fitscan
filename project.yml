@@ -1,6 +1,6 @@
 name: FitScan
 options:
-  bundleIdPrefix: com.fitscan
+  bundleIdPrefix: com.dimscan
   deploymentTarget:
     iOS: "17.0"
   developmentLanguage: he
@@ -22,8 +22,9 @@ targets:
       - path: FitScan
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.fitscan.app
-        PRODUCT_NAME: FitScan
+        PRODUCT_BUNDLE_IDENTIFIER: com.dimscan.app
+        PRODUCT_NAME: DimScan
+        PRODUCT_MODULE_NAME: FitScan
         GENERATE_INFOPLIST_FILE: false
         INFOPLIST_FILE: FitScan/Resources/Info.plist
         CODE_SIGN_STYLE: Automatic
@@ -43,7 +44,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: true
-        PRODUCT_BUNDLE_IDENTIFIER: com.fitscan.app.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.dimscan.app.tests
 
 schemes:
   FitScan:

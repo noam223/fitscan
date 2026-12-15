@@ -1,8 +1,8 @@
 /* App */
-"app.name" = "FitScan";
+"app.name" = "DimScan";
 "store.load.title" = "Couldn’t open projects";
 "store.load.help" = "Your file has not been changed. Check that it’s available and the app is up to date, then try again.";
-"store.unsaved" = "Changes haven’t been saved to this device. Retry before closing FitScan.";
+"store.unsaved" = "Changes haven’t been saved to this device. Retry before closing DimScan.";
 "demo.name" = "Demo apartment · Tel Aviv";
 "demo.client" = "Sample client";
 "demo.wall" = "Left niche";
@@ -213,7 +213,7 @@
 "scan.mock.replace" = "Demo data will replace the saved dimensions, profile and skirting, including manual edits. Do not use for fabrication.";
 "scan.finished.skirting" = "Estimated skirting clearance: %d mm. Verify on site.";
 "scan.error.title" = "Scan stopped";
-"scan.error.permission" = "FitScan needs camera access to measure a wall. Check camera permissions in Settings.";
+"scan.error.permission" = "DimScan needs camera access to measure a wall. Check camera permissions in Settings.";
 "scan.error.interrupted" = "The camera was interrupted. Start a new scan to realign the wall.";
 "scan.error.camera" = "The camera is unavailable. Try starting a new scan.";
 "scan.error.insufficient_mesh" = "Not enough surface data. Scan more slowly and closer to the wall.";

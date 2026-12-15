@@ -1,16 +1,16 @@
-# FitScan — Product & Engineering Brief
+# DimScan — Product & Engineering Brief
 
-> Hand this file to a new Cursor agent in the FitScan repo:
+> Hand this file to a new Cursor agent in the FitScan repo (product name: **DimScan**):
 > «תקרא את BRIEF.md ותתחיל לפתח לפי הסדר שבו.»
 
 **Owner:** Noam  
-**Related product:** AnyCloset (closet design web app) — FitScan is a **separate, global** measurement product, not AnyCloset-only branding.  
+**Related product:** AnyCloset (closet design web app) — DimScan is a **separate, global** measurement product, not AnyCloset-only branding.  
 **Platform:** iOS (iPhone Pro / Pro Max with LiDAR). Android later if needed.  
 **Primary language (UI):** Hebrew RTL first; English strings ready for localization.
 
 ---
 
-## 1. What FitScan is
+## 1. What DimScan is
 
 Mobile app that measures rooms with **LiDAR + ARKit** so furniture / closet / joinery installers get:
 
@@ -170,7 +170,7 @@ Fake / demo dimensions so SwiftUI flow works on Simulator.
 ```json
 {
   "schemaVersion": 1,
-  "app": "FitScan",
+  "app": "DimScan",
   "exportedAt": "ISO-8601",
   "project": {
     "id": "...",
@@ -250,7 +250,7 @@ Do **not** confuse with Android APK — this product is **IPA**.
 
 ## 11. Product decisions already locked
 
-- Global app name **FitScan** (not AnyCloset Measure)  
+- Global app name **DimScan** (not AnyCloset Measure); Bundle ID `com.dimscan.app`  
 - Hierarchy **Project → Room → Wall**  
 - Skirting = left-in-place height + thickness + clearance awareness  
 - Wall **profile** for closures / ~5 mm caulk context  

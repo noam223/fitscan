@@ -40,7 +40,7 @@ private struct ReportPage {
     func draw(project: Project, room: Room, wall: Wall, number: Int, plot: ProfilePlot, start: Int) {
         ink.setFill()
         UIRectFill(CGRect(x: 0, y: 0, width: 595, height: 84))
-        text("FitScan", y: 23, width: 180, size: 26, color: .white, bold: true)
+        text("DimScan", y: 23, width: 180, size: 26, color: .white, bold: true)
         text(String(localized: "report.title"), x: 230, y: 30, width: 295, size: 16, color: .white, end: true)
         text("\(project.name)   /   \(room.name)", y: 101, size: 13, color: teal, bold: true)
         text(wall.label, y: 123, size: 22, bold: true)

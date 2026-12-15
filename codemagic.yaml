@@ -1,7 +1,7 @@
 workflows:
   # Free-account path: compile + Simulator build on cloud Mac (no paid signing).
   ios-simulator:
-    name: FitScan Simulator (Free)
+    name: DimScan Simulator (Free)
     max_build_duration: 45
     instance_type: mac_mini_m2
     environment:
@@ -31,31 +31,31 @@ workflows:
       - name: Package Simulator .app
         script: |
           set -euo pipefail
-          APP_PATH=$(find build/DerivedData/Build/Products/Debug-iphonesimulator -name 'FitScan.app' -type d | head -n 1)
+          APP_PATH=$(find build/DerivedData/Build/Products/Debug-iphonesimulator -name 'DimScan.app' -type d | head -n 1)
           echo "Found app at: $APP_PATH"
           mkdir -p build/simulator
-          cp -R "$APP_PATH" build/simulator/FitScan.app
+          cp -R "$APP_PATH" build/simulator/DimScan.app
           cd build/simulator
-          zip -r FitScan-simulator.zip FitScan.app
+          zip -r DimScan-simulator.zip DimScan.app
     artifacts:
-      - build/simulator/FitScan-simulator.zip
+      - build/simulator/DimScan-simulator.zip
       - build/DerivedData/Logs/Test/**/*.xcresult
 
   # Paid Apple Developer + signing — use later for device / TestFlight IPA.
   ios-ipa:
-    name: FitScan IPA (Paid)
+    name: DimScan IPA (Paid)
     max_build_duration: 60
     instance_type: mac_mini_m2
     integrations:
-      app_store_connect: FitScan
+      app_store_connect: DimScan
     environment:
       ios_signing:
         distribution_type: app_store
-        bundle_identifier: com.fitscan.app
+        bundle_identifier: com.dimscan.app
       vars:
         XCODE_PROJECT: FitScan.xcodeproj
         XCODE_SCHEME: FitScan
-        BUNDLE_ID: com.fitscan.app
+        BUNDLE_ID: com.dimscan.app
       xcode: latest
     scripts:
       - name: Install XcodeGen

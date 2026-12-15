@@ -74,7 +74,7 @@ struct ExportSheetView: View {
 
     private func jsonSummary(_ selection: ExportScope) -> some View {
         LazyVStack(alignment: .leading, spacing: Field.gap) {
-            Text(verbatim: "FitScan · schemaVersion \(FitScanExportDocument.schemaVersion)")
+            Text(verbatim: "DimScan · schemaVersion \(FitScanExportDocument.schemaVersion)")
                 .font(.footnote.monospaced()).foregroundStyle(Field.accent)
             ForEach(selection.rooms) { room in
                 Text(room.name).font(.headline)
