@@ -9,6 +9,8 @@ enum WallBoundsDetector {
         /// How many of the four edges (left, right, floor, ceiling) met a real surface rather than
         /// the end of the scanned mesh, which stops a few centimetres short of a corner.
         var boundedEdges: Int
+        /// Fraction of nearby mesh rejected as depth outliers (mirrors / glass phantoms).
+        var rejectedRatio: Float
     }
 
     static func detect(vertices: [SIMD3<Float>], anchor: SIMD3<Float>, camera: SIMD3<Float>?) -> Detection? {
@@ -71,7 +73,8 @@ enum WallBoundsDetector {
                 topRight: world(right, top),
                 topLeft: world(left, top)
             ),
-            boundedEdges: bounded
+            boundedEdges: bounded,
+            rejectedRatio: local.rejectedRatio
         )
     }
 

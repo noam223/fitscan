@@ -3,12 +3,39 @@ import SwiftUI
 struct ProjectsListView: View {
     @Environment(ProjectStore.self) private var store
     @State private var showNewProject = false
+    @State private var showRuler = false
     @State private var createdProject: UUID?
     @State private var selectedProject: UUID?
 
     var body: some View {
         let projects = store.projects.sorted { $0.updatedAt > $1.updatedAt }
         List {
+            Section {
+                Button { showRuler = true } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("ruler.title")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text("ruler.menu_subtitle")
+                                .font(Field.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } icon: {
+                        Image(systemName: "ruler")
+                            .font(.title3)
+                            .foregroundStyle(Field.mint)
+                    }
+                    .frame(minHeight: 52)
+                }
+                .buttonStyle(.plain)
+            } header: {
+                Text("ruler.menu_section")
+            } footer: {
+                Text("ruler.menu_footer")
+            }
+
             if let recent = projects.first {
                 Section {
                     Button { selectedProject = recent.id } label: {
@@ -74,6 +101,9 @@ struct ProjectsListView: View {
         }
         .navigationDestination(item: $selectedProject) { id in
             ProjectDetailView(projectId: id)
+        }
+        .fullScreenCover(isPresented: $showRuler) {
+            RulerFlowView()
         }
         .sheet(isPresented: $showNewProject, onDismiss: {
             selectedProject = createdProject

@@ -38,9 +38,31 @@ final class MeasurementTests: XCTestCase {
 
     func testLiveQualityEncouragesDenserMesh() {
         let thin = LiveScanQuality.live(triangles: 1_300, trackingNormal: true)
-        let dense = LiveScanQuality.live(triangles: 5_200, trackingNormal: true)
+        let dense = LiveScanQuality.live(
+            LiveScanQuality.Input(triangles: 5_200, trackingNormal: true,
+                                  hasWallOutline: true, mirrorRisk: false, boundedEdges: 4)
+        )
         XCTAssertLessThan(thin.percent, dense.percent)
         XCTAssertEqual(dense.tipKey, "scan.quality.tip.ready")
+        XCTAssertTrue(dense.causeKeys.isEmpty)
+    }
+
+    func testLiveQualitySurfacesMirrorAndEdgeCauses() {
+        let mirrors = LiveScanQuality.live(
+            LiveScanQuality.Input(triangles: 5_200, trackingNormal: true,
+                                  hasWallOutline: true, mirrorRisk: true, boundedEdges: 4)
+        )
+        XCTAssertLessThanOrEqual(mirrors.percent, 48)
+        XCTAssertEqual(mirrors.tipKey, "scan.quality.tip.mirrors")
+        XCTAssertTrue(mirrors.causeKeys.contains(ScanImprovementTip.avoidMirrors.localizationKey))
+
+        let noOutline = LiveScanQuality.live(
+            LiveScanQuality.Input(triangles: 5_200, trackingNormal: true,
+                                  hasWallOutline: false, mirrorRisk: false, boundedEdges: nil)
+        )
+        XCTAssertLessThanOrEqual(noOutline.percent, 55)
+        XCTAssertEqual(noOutline.tipKey, "scan.quality.tip.no_outline")
+        XCTAssertTrue(noOutline.causeKeys.contains(ScanImprovementTip.scanEdges.localizationKey))
     }
 
     @MainActor

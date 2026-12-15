@@ -32,6 +32,29 @@
 "projects.cancel" = "ביטול";
 "projects.rooms_count" = "חדרים: %lld";
 
+/* Ruler */
+"ruler.menu_section" = "כלי כיול";
+"ruler.menu_subtitle" = "סמנו שתי נקודות וקראו את מרחק ה־LiDAR.";
+"ruler.menu_footer" = "השוו מול מטר מדידה כדי להבין סטיות בין קירות ופתחים.";
+"ruler.title" = "סרגל";
+"ruler.subtitle" = "כוונו את הצלב וסמנו נקודה A ואז B. השוו למטר פיזי כדי להבין את סטיית הסריקה.";
+"ruler.coaching" = "כוונו את המצלמה לקיר, לרצפה או לקצה פתח.";
+"ruler.mock.coaching" = "סרגל הדגמה — לחצו על שתי נקודות בסכמה לתרגול.";
+"ruler.start" = "התחלת סרגל";
+"ruler.mock.start" = "התחלת סרגל הדגמה";
+"ruler.mark_a" = "סמנו נקודה A על הקצה הראשון.";
+"ruler.mark_b" = "סמנו נקודה B על הקצה השני.";
+"ruler.place_a" = "סימון נקודה A";
+"ruler.place_b" = "סימון נקודה B";
+"ruler.measured" = "המרחק ננעל. מדדו שוב או בטלו את הנקודה האחרונה.";
+"ruler.distance" = "מרחק";
+"ruler.meters" = "%.3f מ׳";
+"ruler.miss" = "אין משטח תחת הצלב. כוונו לטיח או לקצה ברור ונסו שוב.";
+"ruler.undo" = "ביטול נקודה אחרונה";
+"ruler.clear" = "ניקוי נקודות";
+"ruler.measure_again" = "מדידה מחדש";
+"ruler.failed" = "לא ניתן להפעיל את הסרגל";
+
 /* Rooms */
 "rooms.title" = "חדרים";
 "rooms.empty.title" = "אין חדרים בפרויקט";
@@ -184,6 +207,10 @@
 "scan.quality.tip.keep_sweeping" = "יש מספיק משולשים לסימון — המשיכו לסרוק לביטחון גבוה יותר (± הדוק יותר).";
 "scan.quality.tip.almost" = "כמעט. מלאו אזורים ריקים ברשת לפני סימון הפינות.";
 "scan.quality.tip.ready" = "הרשת צפופה מספיק למדידה הדוקה. סמנו את ארבע הפינות בזהירות.";
+"scan.quality.tip.mirrors" = "זוהו השתקפויות — כסו מראות/זכוכית מבריקה עכשיו, או כוונו רק לטיח.";
+"scan.quality.tip.no_outline" = "עדיין לא נמצאו קצוות הקיר — סרקו גם רצפה, תקרה ושני קירות הצד.";
+"scan.quality.tip.partial_edges" = "רק חלק מהקצוות נעולים — סרקו את הרצפה/תקרה/קיר צד החסרים.";
+"scan.quality.live_causes" = "תקנו עכשיו לביטחון גבוה יותר:";
 "scan.finished.low_confidence" = "הביטחון נמוך. סרקו שוב לפי הטיפים למטה — אל תסתמכו על המספרים האלה לחיתוך עדיין.";
 "scan.finished.improve_title" = "איך לשפר בסריקה הבאה";
 "scan.improve.more_mesh" = "סרקו יותר זמן עד שהרשת צפופה על כל הקיר.";

@@ -202,6 +202,18 @@ struct ScanGuide: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !quality.causeKeys.isEmpty {
+                Text("scan.quality.live_causes")
+                    .font(Field.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .padding(.top, 2)
+                ForEach(quality.causeKeys, id: \.self) { key in
+                    Label(LocalizedStringKey(key), systemImage: "lightbulb")
+                        .font(Field.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .accessibilityElement(children: .combine)
     }

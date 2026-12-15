@@ -85,21 +85,42 @@ final class ARScanController {
 
     /// Use the center reticle for the accessible mark button, or the actual tap location.
     func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? {
+        raycast(at: viewPoint, alignments: [.vertical])
+    }
+
+    /// Ruler / calibration hits: prefer real plane geometry on walls or floors, then estimates.
+    func raycastSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? {
+        raycast(at: viewPoint, alignments: [.vertical, .horizontal, .any])
+    }
+
+    private func raycast(
+        at viewPoint: CGPoint?,
+        alignments: [ARRaycastQuery.TargetAlignment]
+    ) -> SIMD3<Float>? {
         guard let arView, isRunning else { return nil }
         let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
 
-        let geometryHits = arView.raycast(
-            from: point,
-            allowing: .existingPlaneGeometry,
-            alignment: .vertical
-        )
-        let estimated = arView.raycast(
-            from: point,
-            allowing: .estimatedPlane,
-            alignment: .vertical
-        )
-        return geometryHits.first?.worldTransform.translation
-            ?? estimated.first?.worldTransform.translation
+        for alignment in alignments {
+            let geometryHits = arView.raycast(
+                from: point,
+                allowing: .existingPlaneGeometry,
+                alignment: alignment
+            )
+            if let hit = geometryHits.first?.worldTransform.translation {
+                return hit
+            }
+        }
+        for alignment in alignments {
+            let estimated = arView.raycast(
+                from: point,
+                allowing: .estimatedPlane,
+                alignment: alignment
+            )
+            if let hit = estimated.first?.worldTransform.translation {
+                return hit
+            }
+        }
+        return nil
     }
 
     /// Camera ray through the reticle or tap. The estimator intersects it with the fitted wall
@@ -192,6 +213,7 @@ final class ARScanController {
 
     func stop() {}
     func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? { nil }
+    func raycastSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? { nil }
     func cameraRay(at viewPoint: CGPoint?) -> CornerRay? { nil }
     func projectToView(_ world: SIMD3<Float>) -> CGPoint? { nil }
     @discardableResult

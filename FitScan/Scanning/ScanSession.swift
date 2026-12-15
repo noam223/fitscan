@@ -70,6 +70,10 @@ final class ScanSession {
     private(set) var markedCornerCount = 0
     /// Wall outline found in the current mesh under the reticle, refreshed while capturing.
     private(set) var liveWallCorners: WallCornerHits?
+    /// Edges that met a real floor/ceiling/side wall in the live outline (nil until found).
+    private(set) var liveBoundedEdges: Int?
+    /// Nearby mesh under the reticle looks like mirror / glass depth phantoms.
+    private(set) var liveMirrorRisk = false
     var mockScenario: MockScanScenario = .nicheWithSkirting
 
     let usesMockData = !DeviceInfo.supportsLiDAR
@@ -85,11 +89,16 @@ final class ScanSession {
     /// Minimum mesh before measuring is unlocked.
     let meshTarget = LiveScanQuality.minimumTriangles
 
-    /// Live quality % + tip while capturing / marking (before final ±).
+    /// Live quality % + causes while capturing / marking (before final ±).
     var liveQuality: LiveScanQuality {
         LiveScanQuality.live(
-            triangles: arController.triangleCount,
-            trackingNormal: arController.isTrackingNormal || usesMockData
+            LiveScanQuality.Input(
+                triangles: arController.triangleCount,
+                trackingNormal: arController.isTrackingNormal || usesMockData,
+                hasWallOutline: liveWallCorners != nil || usesMockData,
+                mirrorRisk: liveMirrorRisk,
+                boundedEdges: liveBoundedEdges
+            )
         )
     }
 
@@ -154,7 +163,8 @@ final class ScanSession {
             }
 
             tick += 1
-            if phase == .capturing, tick % 4 == 0, ready {
+            // Refresh outline + live quality causes ~1/s once some mesh exists (not only after unlock).
+            if phase == .capturing, tick % 4 == 0, arController.triangleCount >= 200 {
                 await refreshLiveOutline()
             }
         }
@@ -163,6 +173,7 @@ final class ScanSession {
     private func refreshLiveOutline() async {
         guard let anchor = arController.raycastWorldPosition(at: nil) else {
             liveWallCorners = nil
+            liveBoundedEdges = nil
             return
         }
         let vertices = arController.collectMeshVertices().vertices
@@ -172,6 +183,27 @@ final class ScanSession {
         }.value
         guard !Task.isCancelled, phase == .capturing else { return }
         liveWallCorners = detection?.corners
+        liveBoundedEdges = detection?.boundedEdges
+        // Keep the last known risk briefly when outline flickers; clear only on a clean fit.
+        if let detection {
+            liveMirrorRisk = detection.rejectedRatio > 0.25
+        } else if arController.triangleCount >= meshTarget {
+            // No outline yet — still probe nearby mesh for mirror phantoms.
+            liveMirrorRisk = Self.nearbyMirrorRisk(vertices: vertices, anchor: anchor, camera: camera)
+        }
+    }
+
+    /// Cheap mirror/glass signal from depth outliers around the reticle (same idea as final tips).
+    private static func nearbyMirrorRisk(
+        vertices: [SIMD3<Float>],
+        anchor: SIMD3<Float>,
+        camera: SIMD3<Float>?
+    ) -> Bool {
+        let nearby = vertices.filter { simd_distance_squared($0, anchor) < 0.36 }
+        guard nearby.count >= 40,
+              let fitted = MeshGeometry.fitPlaneRejectingDepthOutliers(points: nearby, camera: camera)
+        else { return false }
+        return fitted.rejectedRatio > 0.25
     }
 
     /// One tap: take the wall under the reticle and find its edges in the mesh.
@@ -306,6 +338,8 @@ final class ScanSession {
         startedAt = nil
         wallAnchor = nil
         liveWallCorners = nil
+        liveBoundedEdges = nil
+        liveMirrorRisk = false
         autoDetectFailed = false
         resetEdges()
     }

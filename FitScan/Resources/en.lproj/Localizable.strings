@@ -32,6 +32,29 @@
 "projects.cancel" = "Cancel";
 "projects.rooms_count" = "Rooms: %lld";
 
+/* Ruler */
+"ruler.menu_section" = "Calibration tools";
+"ruler.menu_subtitle" = "Mark two points and read the LiDAR distance.";
+"ruler.menu_footer" = "Use this to check wall-to-wall spans against a tape measure.";
+"ruler.title" = "Ruler";
+"ruler.subtitle" = "Aim the crosshair and place point A, then point B. Compare the reading with a physical tape to understand scan deviation.";
+"ruler.coaching" = "Point the camera at a wall, floor or opening edge.";
+"ruler.mock.coaching" = "Demo ruler — tap two points on the schematic to practice.";
+"ruler.start" = "Start ruler";
+"ruler.mock.start" = "Start demo ruler";
+"ruler.mark_a" = "Place point A on the first edge.";
+"ruler.mark_b" = "Place point B on the second edge.";
+"ruler.place_a" = "Mark point A";
+"ruler.place_b" = "Mark point B";
+"ruler.measured" = "Distance locked. Measure again or undo the last point.";
+"ruler.distance" = "Distance";
+"ruler.meters" = "%.3f m";
+"ruler.miss" = "No surface under the crosshair. Aim at plaster or a clear edge and try again.";
+"ruler.undo" = "Undo last point";
+"ruler.clear" = "Clear points";
+"ruler.measure_again" = "Measure again";
+"ruler.failed" = "Ruler couldn’t start";
+
 /* Rooms */
 "rooms.title" = "Rooms";
 "rooms.empty.title" = "No rooms in this project";
@@ -184,6 +207,10 @@
 "scan.quality.tip.keep_sweeping" = "Minimum mesh reached — keep scanning for higher confidence (± tighter).";
 "scan.quality.tip.almost" = "Almost there. Fill any empty mesh patches before marking corners.";
 "scan.quality.tip.ready" = "Mesh looks dense enough for a tight measurement. Mark the four corners carefully.";
+"scan.quality.tip.mirrors" = "Reflections detected — cover mirrors/glossy glass now, or aim only at plaster.";
+"scan.quality.tip.no_outline" = "Wall edges not found yet — sweep into the floor, ceiling and both side corners.";
+"scan.quality.tip.partial_edges" = "Only some edges are locked — scan the missing floor, ceiling or side wall.";
+"scan.quality.live_causes" = "Fix these now for higher confidence:";
 "scan.finished.low_confidence" = "Confidence is low. Retake after following the tips below — don’t rely on these numbers for cut lists yet.";
 "scan.finished.improve_title" = "How to improve next scan";
 "scan.improve.more_mesh" = "Scan longer until the mesh is denser across the whole wall.";
