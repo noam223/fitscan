@@ -31,3 +31,6 @@ AuthKey_*.p8
 .env.local
 .env.*.local
 !.env.example
+
+# Local tool downloads (XcodeGen binaries, etc.)
+.tools/
