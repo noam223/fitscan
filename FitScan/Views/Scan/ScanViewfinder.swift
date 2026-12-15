@@ -9,7 +9,10 @@ struct ScanViewfinder: View {
         ZStack {
             Field.graphite
             if !session.usesMockData {
-                ARContainerView(controller: session.arController) { point in
+                ARContainerView(
+                    controller: session.arController,
+                    showMeshOverlay: showsLiveMesh
+                ) { point in
                     session.markEdge(at: point)
                 }
                 .allowsHitTesting(session.phase == .markEdges)
@@ -40,6 +43,16 @@ struct ScanViewfinder: View {
         }
         .clipped()
         .accessibilityHidden(true)
+    }
+
+    /// Show reconstructed triangles while capturing and marking edges.
+    private var showsLiveMesh: Bool {
+        switch session.phase {
+        case .capturing, .markEdges, .sampleProfile:
+            return true
+        default:
+            return false
+        }
     }
 }
 

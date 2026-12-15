@@ -186,6 +186,7 @@
 "scan.tracking.features" = "Aim at a well-lit corner to restore tracking.";
 "scan.mesh.count" = "Mesh triangles: %d of %d minimum";
 "scan.mesh.ready" = "Minimum mesh count reached";
+"scan.mesh.overlay_hint" = "Green triangles on the camera show where LiDAR has mapped the surface — keep sweeping uncovered areas.";
 "scan.mark_edges" = "Continue to edges";
 "scan.mark_left" = "Center the crosshair on the left edge.";
 "scan.mark_right" = "Aim at the right edge at the same height.";

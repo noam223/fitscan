@@ -51,11 +51,14 @@ final class ARScanController {
         sessionDelegateBox = box
         arView.session.delegate = box
         arView.environment.sceneUnderstanding.options.insert(.occlusion)
+        // Wireframe of LiDAR mesh triangles in world space (same idea as RoomPlan / Measure overlays).
+        arView.debugOptions.insert(.showSceneUnderstanding)
         arView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
         isRunning = true
     }
 
     func stop() {
+        arView?.debugOptions.remove(.showSceneUnderstanding)
         arView?.session.delegate = nil
         sessionDelegateBox = nil
         arView?.session.pause()

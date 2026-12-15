@@ -7,6 +7,8 @@ import UIKit
 
 struct ARContainerView: UIViewRepresentable {
     var controller: ARScanController
+    /// Live LiDAR mesh wireframe so installers see where triangles landed in space.
+    var showMeshOverlay: Bool
     var onTap: (CGPoint) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -16,6 +18,7 @@ struct ARContainerView: UIViewRepresentable {
     func makeUIView(context: Context) -> ARView {
         let view = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
         controller.attach(arView: view)
+        Self.applyMeshOverlay(showMeshOverlay, on: view)
 
         let tap = UITapGestureRecognizer(
             target: context.coordinator,
@@ -27,10 +30,20 @@ struct ARContainerView: UIViewRepresentable {
 
     func updateUIView(_ uiView: ARView, context: Context) {
         context.coordinator.onTap = onTap
+        Self.applyMeshOverlay(showMeshOverlay, on: uiView)
     }
 
     static func dismantleUIView(_ uiView: ARView, coordinator: Coordinator) {
+        uiView.debugOptions.remove(.showSceneUnderstanding)
         uiView.session.pause()
+    }
+
+    private static func applyMeshOverlay(_ show: Bool, on view: ARView) {
+        if show {
+            view.debugOptions.insert(.showSceneUnderstanding)
+        } else {
+            view.debugOptions.remove(.showSceneUnderstanding)
+        }
     }
 
     final class Coordinator: NSObject {
@@ -50,6 +63,7 @@ struct ARContainerView: UIViewRepresentable {
 #else
 struct ARContainerView: View {
     var controller: ARScanController
+    var showMeshOverlay: Bool = false
     var onTap: (CGPoint) -> Void
 
     var body: some View {

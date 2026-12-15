@@ -150,6 +150,12 @@ struct ScanGuide: View {
             : String(format: String(localized: "scan.mesh.count"), locale: .current, count, target)
         return VStack(alignment: .leading, spacing: 6) {
             Text(status).font(Field.caption.monospacedDigit()).foregroundStyle(.secondary)
+            if !session.usesMockData {
+                Text("scan.mesh.overlay_hint")
+                    .font(Field.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ProgressView(value: Double(min(count, target)), total: Double(target))
                 .tint(Field.mint)
                 .animation(reduceMotion ? nil : .linear(duration: 0.2), value: count)
