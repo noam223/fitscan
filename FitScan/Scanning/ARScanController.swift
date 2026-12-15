@@ -124,21 +124,35 @@ final class ARScanController {
     }
 
     /// Use the center reticle for the accessible mark button, or the actual tap location.
+    /// Geometry-bounded vertical planes only — infinite/estimated planes can hit 50–80 m out.
     func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? {
-        raycast(at: viewPoint, alignments: [.vertical])
+        if let hit = raycastHit(
+            at: viewPoint,
+            targets: [.existingPlaneGeometry],
+            alignments: [.vertical]
+        ) {
+            return hit.position
+        }
+        return raycastMeshSurface(at: viewPoint)
     }
 
-    /// Ruler / calibration hits — Measure-style priority: plane geometry → estimates → LiDAR mesh.
+    /// Ruler / calibration hits — plane geometry, then LiDAR mesh (no infinite/estimated planes).
     func raycastSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? {
         raycastSurfaceHit(at: viewPoint)?.position
     }
 
+    /// Indoor ruler: never trust hits farther than this from the camera (metres).
+    /// `existingPlaneInfinite` / `estimatedPlane` happily return horizon hits at 50–80 m —
+    /// that showed up as absurd tapes like 71,375 mm.
+    static let maxHitDistanceMeters: Float = 8
+
     /// Includes surface normal (Y axis of the raycast result) for Measure-style reticle tilt.
-    /// Hit order mirrors MeasureWithAR / Apple Measure: geometry → infinite → estimated → LiDAR mesh.
+    /// Geometry plane first, then LiDAR mesh. Infinite/estimated planes are skipped — they
+    /// extend to the horizon and produced multi-ten-metre false hits.
     func raycastSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? {
         if let hit = raycastHit(
             at: viewPoint,
-            targets: [.existingPlaneGeometry, .existingPlaneInfinite, .estimatedPlane],
+            targets: [.existingPlaneGeometry],
             alignments: [.any]
         ) {
             return hit
@@ -146,12 +160,11 @@ final class ARScanController {
         return raycastMeshSurfaceHit(at: viewPoint)
     }
 
-    /// Final placement hit: prefer locked ARKit planes only (Apple Measure accuracy path).
-    /// Falls back to the live/estimated chain only when no plane is available yet.
+    /// Final placement: locked plane geometry only, then the same surface/mesh chain.
     func raycastPrecisionHit(at viewPoint: CGPoint?) -> SurfaceHit? {
         if let hit = raycastHit(
             at: viewPoint,
-            targets: [.existingPlaneGeometry, .existingPlaneInfinite],
+            targets: [.existingPlaneGeometry],
             alignments: [.any]
         ) {
             return hit
@@ -166,27 +179,34 @@ final class ARScanController {
     ) -> SurfaceHit? {
         guard let arView, isRunning else { return nil }
         let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+        let camera = cameraWorldPosition
+        var best: SurfaceHit?
+        var bestDistance = Float.greatestFiniteMagnitude
 
         for target in targets {
             for alignment in alignments {
-                if let result = arView.raycast(from: point, allowing: target, alignment: alignment).first {
-                    let lockedPlane = target == .existingPlaneGeometry || target == .existingPlaneInfinite
-                    return SurfaceHit(from: result.worldTransform, hasPlane: lockedPlane)
+                // Walk all results and keep the nearest in-range hit — ARKit can return a
+                // farther ghost before a nearby geometry hit.
+                for result in arView.raycast(from: point, allowing: target, alignment: alignment) {
+                    let hit = SurfaceHit(
+                        from: result.worldTransform,
+                        hasPlane: target == .existingPlaneGeometry
+                    )
+                    let distance: Float
+                    if let camera {
+                        distance = simd_distance(hit.position, camera)
+                        if distance > Self.maxHitDistanceMeters { continue }
+                    } else {
+                        distance = 0
+                    }
+                    if distance < bestDistance {
+                        bestDistance = distance
+                        best = hit
+                    }
                 }
             }
         }
-        return nil
-    }
-
-    private func raycast(
-        at viewPoint: CGPoint?,
-        alignments: [ARRaycastQuery.TargetAlignment]
-    ) -> SIMD3<Float>? {
-        raycastHit(
-            at: viewPoint,
-            targets: [.existingPlaneGeometry, .existingPlaneInfinite, .estimatedPlane],
-            alignments: alignments
-        )?.position
+        return best
     }
 
     /// Closest LiDAR mesh triangle along the camera ray (works before ARKit finishes plane detection).
@@ -236,7 +256,7 @@ final class ARScanController {
                 let a = world(i0), b = world(i1), c = world(i2)
                 if let t = Self.rayTriangleIntersection(origin: origin, direction: direction,
                                                         a: a, b: b, c: c),
-                   t > 0.05, t < bestT {
+                   t > 0.05, t < Self.maxHitDistanceMeters, t < bestT {
                     bestT = t
                     bestPoint = origin + direction * t
                     let n = simd_cross(b - a, c - a)

@@ -37,9 +37,13 @@ final class RulerSession {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let world = RulerWorldRenderer()
 
+    /// Hard ceiling for a single tape indoors (~room diagonal). Anything above is a bad hit.
+    static let maxTapeMeters: Float = 12
+
     var distanceMeters: Float? {
         guard let pointA, let pointB else { return nil }
-        return simd_distance(pointA, pointB)
+        let meters = simd_distance(pointA, pointB)
+        return meters <= Self.maxTapeMeters ? meters : nil
     }
 
     /// Final distance once both points are placed.
@@ -53,6 +57,7 @@ final class RulerSession {
         if let distanceMm { return distanceMm }
         guard let pointA, let live = liveHit?.position else { return nil }
         let meters = simd_distance(pointA, live)
+        guard meters <= Self.maxTapeMeters else { return nil }
         return Int((meters * MeshGeometry.metersToMm).rounded())
     }
 
@@ -168,7 +173,17 @@ final class RulerSession {
 
         // Same-surface only: never pull a parallel/side wall hit back onto point A's plane
         // (that collapsed wall-to-wall tapes when the ray grazed another face).
-        let candidate = sameSurfaceCandidate(from: raw) ?? raw
+        var candidate = sameSurfaceCandidate(from: raw) ?? raw
+        if let camera = arController.cameraWorldPosition,
+           simd_distance(candidate.position, camera) > ARScanController.maxHitDistanceMeters {
+            liveHit = nil
+            return
+        }
+        // Don't drag a live tape past the indoor ceiling — clears the 70 m label.
+        if let pointA, simd_distance(pointA, candidate.position) > Self.maxTapeMeters {
+            liveHit = nil
+            return
+        }
 
         // Preview stays smoothed; placement uses `precisionPlacementHit` (not this).
         liveHit = RulerGeometry.smooth(previous: liveHit, next: candidate)
@@ -235,6 +250,12 @@ final class RulerSession {
             missedHit = true
             return
         }
+        // Reject camera-distant ghosts before they become a 70 m “measurement”.
+        if let camera = arController.cameraWorldPosition,
+           simd_distance(hit.position, camera) > ARScanController.maxHitDistanceMeters {
+            missedHit = true
+            return
+        }
         missedHit = false
         surfaceReady = true
 
@@ -245,15 +266,22 @@ final class RulerSession {
             rawSamples.removeAll(keepingCapacity: true)
         } else {
             // Keep opposite walls intact. Only micro-refine when B is on the same surface as A.
+            let candidate: SIMD3<Float>
             if let plane = firstPlane,
                RulerGeometry.isSameSurface(hitNormal: hit.normal, plane: plane),
                let snapped = RulerGeometry.snapToPlaneIfSameSurface(
                 hit.position, hitNormal: hit.normal, plane: plane
                ) {
-                pointB = snapped
+                candidate = snapped
             } else {
-                pointB = hit.position
+                candidate = hit.position
             }
+            // Same failure mode as 71,375 mm: A locked, B landed on a far plane extension.
+            if simd_distance(pointA!, candidate) > Self.maxTapeMeters {
+                missedHit = true
+                return
+            }
+            pointB = candidate
             rawSamples.removeAll(keepingCapacity: true)
         }
 
