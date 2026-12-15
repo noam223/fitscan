@@ -42,10 +42,12 @@
 "ruler.mock.coaching" = "סרגל הדגמה — לחצו על שתי נקודות בסכמה לתרגול.";
 "ruler.start" = "התחלת סרגל";
 "ruler.mock.start" = "התחלת סרגל הדגמה";
-"ruler.mark_a" = "סמנו נקודה A על הקצה הראשון.";
-"ruler.mark_b" = "סמנו נקודה B על הקצה השני.";
+"ruler.mark_a" = "כוונו למשטח וסמנו נקודה A.";
+"ruler.mark_b" = "כוונו למשטח השני וסמנו נקודה B.";
 "ruler.place_a" = "סימון נקודה A";
 "ruler.place_b" = "סימון נקודה B";
+"ruler.camera_start" = "המצלמה עולה… החזיקו יציב שנייה.";
+"ruler.sweep_hint" = "סרקו לאט על הקיר/רצפה כדי שה־LiDAR ינעל משטח, ואז סמנו.";
 "ruler.measured" = "המרחק ננעל. מדדו שוב או בטלו את הנקודה האחרונה.";
 "ruler.distance" = "מרחק";
 "ruler.meters" = "%.3f מ׳";

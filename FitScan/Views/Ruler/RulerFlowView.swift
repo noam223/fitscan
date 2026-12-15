@@ -59,6 +59,10 @@ struct RulerFlowView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if let hint = session.trackingHintText {
+                FieldNotice(text: hint, warning: true)
+            }
+
             if session.missedHit {
                 FieldNotice(text: String(localized: "ruler.miss"), warning: true)
             }
@@ -97,8 +101,8 @@ struct RulerFlowView: View {
                     Label(session.phase == .markFirst ? "ruler.place_a" : "ruler.place_b",
                           systemImage: "plus.viewfinder")
                 }
-                .disabled(!session.usesMockData && !session.arController.isTrackingNormal
-                          && session.arController.isRunning)
+                // Only wait for the camera session — Measure also lets you tap while tracking settles.
+                .disabled(!session.canMark)
                 HStack(spacing: Field.gap) {
                     if session.pointA != nil {
                         Button("ruler.undo") { session.undo() }

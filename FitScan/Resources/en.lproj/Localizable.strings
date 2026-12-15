@@ -42,10 +42,12 @@
 "ruler.mock.coaching" = "Demo ruler — tap two points on the schematic to practice.";
 "ruler.start" = "Start ruler";
 "ruler.mock.start" = "Start demo ruler";
-"ruler.mark_a" = "Place point A on the first edge.";
-"ruler.mark_b" = "Place point B on the second edge.";
+"ruler.mark_a" = "Aim at the surface and mark point A.";
+"ruler.mark_b" = "Aim at the second surface and mark point B.";
 "ruler.place_a" = "Mark point A";
 "ruler.place_b" = "Mark point B";
+"ruler.camera_start" = "Starting the camera… hold still for a second.";
+"ruler.sweep_hint" = "Sweep slowly across the wall/floor so LiDAR can lock the surface, then mark.";
 "ruler.measured" = "Distance locked. Measure again or undo the last point.";
 "ruler.distance" = "Distance";
 "ruler.meters" = "%.3f m";

@@ -88,9 +88,12 @@ final class ARScanController {
         raycast(at: viewPoint, alignments: [.vertical])
     }
 
-    /// Ruler / calibration hits: prefer real plane geometry on walls or floors, then estimates.
+    /// Ruler / calibration hits — Measure-style priority: plane geometry → estimates → LiDAR mesh.
     func raycastSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? {
-        raycast(at: viewPoint, alignments: [.vertical, .horizontal, .any])
+        if let hit = raycast(at: viewPoint, alignments: [.any, .vertical, .horizontal]) {
+            return hit
+        }
+        return raycastMeshSurface(at: viewPoint)
     }
 
     private func raycast(
@@ -121,6 +124,81 @@ final class ARScanController {
             }
         }
         return nil
+    }
+
+    /// Closest LiDAR mesh triangle along the camera ray (works before ARKit finishes plane detection).
+    private func raycastMeshSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? {
+        guard let arView, isRunning,
+              let frame = arView.session.currentFrame,
+              let ray = cameraRay(at: viewPoint)
+        else { return nil }
+
+        let origin = ray.origin
+        let direction = simd_normalize(ray.direction)
+        var bestT: Float = .greatestFiniteMagnitude
+        var bestPoint: SIMD3<Float>?
+
+        for case let mesh as ARMeshAnchor in frame.anchors {
+            let geometry = mesh.geometry
+            let vertices = geometry.vertices
+            let faces = geometry.faces
+            let transform = mesh.transform
+            let indexCountPerFace = faces.indexCountPerPrimitive
+            guard indexCountPerFace == 3 else { continue }
+
+            let faceCount = faces.count
+            let indexBuffer = faces.buffer.contents()
+            let bytesPerIndex = faces.bytesPerIndex
+
+            for faceIndex in 0..<faceCount {
+                let base = faceIndex * indexCountPerFace * bytesPerIndex
+                func vertexIndex(_ offset: Int) -> Int {
+                    let ptr = indexBuffer.advanced(by: base + offset * bytesPerIndex)
+                    if bytesPerIndex == 2 {
+                        return Int(ptr.assumingMemoryBound(to: UInt16.self).pointee)
+                    }
+                    return Int(ptr.assumingMemoryBound(to: UInt32.self).pointee)
+                }
+                let i0 = vertexIndex(0), i1 = vertexIndex(1), i2 = vertexIndex(2)
+                func world(_ index: Int) -> SIMD3<Float> {
+                    let v = Self.vertex(at: index, from: vertices)
+                    let w = transform * SIMD4<Float>(v.x, v.y, v.z, 1)
+                    return SIMD3(w.x, w.y, w.z)
+                }
+                let a = world(i0), b = world(i1), c = world(i2)
+                if let t = Self.rayTriangleIntersection(origin: origin, direction: direction,
+                                                        a: a, b: b, c: c),
+                   t > 0.05, t < bestT {
+                    bestT = t
+                    bestPoint = origin + direction * t
+                }
+            }
+        }
+        return bestPoint
+    }
+
+    /// Möller–Trumbore; returns distance along the ray or nil.
+    private static func rayTriangleIntersection(
+        origin: SIMD3<Float>,
+        direction: SIMD3<Float>,
+        a: SIMD3<Float>,
+        b: SIMD3<Float>,
+        c: SIMD3<Float>
+    ) -> Float? {
+        let edge1 = b - a
+        let edge2 = c - a
+        let pvec = simd_cross(direction, edge2)
+        let det = simd_dot(edge1, pvec)
+        guard abs(det) > 1e-6 else { return nil }
+        let invDet = 1 / det
+        let tvec = origin - a
+        let u = simd_dot(tvec, pvec) * invDet
+        guard u >= 0, u <= 1 else { return nil }
+        let qvec = simd_cross(tvec, edge1)
+        let v = simd_dot(direction, qvec) * invDet
+        guard v >= 0, u + v <= 1 else { return nil }
+        let t = simd_dot(edge2, qvec) * invDet
+        return t > 0 ? t : nil
     }
 
     /// Camera ray through the reticle or tap. The estimator intersects it with the fitted wall

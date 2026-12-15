@@ -26,6 +26,7 @@ final class RulerSession {
 
     /// Mock world hits keyed by tap X so simulator can still exercise the UI.
     private var mockSeed: Float = 0
+    @ObservationIgnored private var work: Task<Void, Never>?
 
     var distanceMeters: Float? {
         guard let pointA, let pointB else { return nil }
@@ -41,12 +42,17 @@ final class RulerSession {
         !usesMockData && AVCaptureDevice.authorizationStatus(for: .video) == .denied
     }
 
+    /// Mark button: enabled in mock, or once the AR session is actually running.
+    var canMark: Bool {
+        usesMockData || arController.isRunning
+    }
+
     var instructionKey: String {
         switch phase {
         case .idle, .ready:
             return usesMockData ? "ruler.mock.coaching" : "ruler.coaching"
         case .markFirst:
-            return "ruler.mark_a"
+            return usesMockData || arController.isRunning ? "ruler.mark_a" : "ruler.camera_start"
         case .markSecond:
             return "ruler.mark_b"
         case .measured:
@@ -56,6 +62,11 @@ final class RulerSession {
         }
     }
 
+    var trackingHintText: String? {
+        guard !usesMockData, arController.isRunning else { return nil }
+        return arController.trackingHint
+    }
+
     func start() {
         cancel()
         phase = .ready
@@ -63,6 +74,7 @@ final class RulerSession {
 
     func beginMeasuring() {
         guard phase == .ready || phase == .measured else { return }
+        work?.cancel()
         pointA = nil
         pointB = nil
         missedHit = false
@@ -74,13 +86,23 @@ final class RulerSession {
         }
 
         phase = .markFirst
-        Task {
+        work = Task {
             let allowed = await AVCaptureDevice.requestAccess(for: .video)
+            guard !Task.isCancelled else { return }
             guard allowed else {
                 fail(String(localized: "scan.error.permission"))
                 return
             }
             arController.start { [weak self] message in self?.fail(message) }
+            await monitor()
+        }
+    }
+
+    /// Keep tracking / mesh stats fresh so the UI and mark button stay usable (like Measure).
+    private func monitor() async {
+        while !Task.isCancelled && arController.isRunning {
+            arController.refreshMeshStats()
+            try? await Task.sleep(for: .milliseconds(250))
         }
     }
 
@@ -91,6 +113,7 @@ final class RulerSession {
         default:
             return
         }
+        guard canMark else { return }
 
         guard let hit = worldHit(at: viewPoint) else {
             missedHit = true
@@ -121,7 +144,11 @@ final class RulerSession {
             pointB = nil
             phase = .markSecond
             if !usesMockData, !arController.isRunning {
-                arController.start { [weak self] message in self?.fail(message) }
+                work?.cancel()
+                work = Task {
+                    arController.start { [weak self] message in self?.fail(message) }
+                    await monitor()
+                }
             }
         default:
             break
@@ -139,6 +166,8 @@ final class RulerSession {
     }
 
     func cancel() {
+        work?.cancel()
+        work = nil
         arController.stop()
         phase = .idle
         pointA = nil
@@ -148,6 +177,8 @@ final class RulerSession {
     }
 
     private func fail(_ message: String) {
+        work?.cancel()
+        work = nil
         arController.stop()
         phase = .failed(message)
         pointA = nil
