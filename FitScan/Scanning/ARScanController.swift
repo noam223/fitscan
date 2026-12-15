@@ -155,30 +155,43 @@ final class ARScanController {
 
     /// Indoor sanity: never trust hits farther than this from the camera (metres).
     static let maxHitDistanceMeters: Float = 8
-    /// A detected ARKit plane replaces the depth hit only when it agrees this closely.
+    /// A LiDAR plane replaces the mesh hit only when it lies on that same face.
     static let planeAgreementMeters: Float = 0.03
+    /// Ignore a mesh hit this much farther than the depth sample: the near wall has no
+    /// triangles yet and the ray reached another face. Depth noise on the same wall is smaller.
+    static let meshFartherToleranceMeters: Float = 0.20
     /// Screen offset (points) of the extra depth samples used to estimate the surface normal.
     static let normalSampleOffsetPoints: CGFloat = 24
 
-    /// Ruler hit, like the iPhone Measure app on LiDAR devices: read the depth under the reticle
-    /// every frame (no waiting for mesh or plane detection), prefer a detected plane when it
-    /// agrees with that depth, and fall back to plane raycasts only where depth has nothing.
+    /// Ruler hit, same source Measure uses on a LiDAR iPhone: the reconstructed mesh, then the
+    /// plane ARKit built from that mesh. The raw depth pixel is only a stand-in until the near
+    /// wall has triangles — it is too noisy to be the measurement.
     func raycastSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? {
         guard let arView, isRunning, let frame = arView.session.currentFrame else { return nil }
         let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
 
-        if let depthHit = depthSurfaceHit(at: point, in: arView, frame: frame) {
+        let depthHit = depthSurfaceHit(at: point, in: arView, frame: frame)
+        if let meshHit = raycastMeshSurfaceHit(at: point), !meshIsFartherFace(meshHit, than: depthHit) {
             if let plane = raycastPlaneHit(at: point, targets: [.existingPlaneGeometry], alignments: [.any]),
-               simd_distance(plane.position, depthHit.position) < Self.planeAgreementMeters {
+               simd_distance(plane.position, meshHit.position) <= Self.planeAgreementMeters {
                 return plane
             }
-            return depthHit
+            return meshHit
         }
+        if let depthHit { return depthHit }
         return raycastPlaneHit(
             at: point,
             targets: [.existingPlaneGeometry, .estimatedPlane],
             alignments: [.any]
         )
+    }
+
+    /// True when the mesh triangle is a face behind the depth sample, not the wall being aimed at.
+    private func meshIsFartherFace(_ mesh: SurfaceHit, than depth: SurfaceHit?) -> Bool {
+        guard let depth, let camera = cameraWorldPosition else { return false }
+        let meshDistance = simd_distance(mesh.position, camera)
+        let depthDistance = simd_distance(depth.position, camera)
+        return meshDistance > depthDistance + Self.meshFartherToleranceMeters
     }
 
     private func depthSurfaceHit(at point: CGPoint, in arView: ARView, frame: ARFrame) -> SurfaceHit? {
