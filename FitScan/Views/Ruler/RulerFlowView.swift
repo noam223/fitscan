@@ -1,135 +1,115 @@
 import SwiftUI
 import UIKit
 
+/// Full-screen Measure-style ruler: center reticle, live tape, bottom + button.
 @MainActor
 struct RulerFlowView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var session = RulerSession()
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch session.phase {
-                case .failed(let message):
-                    failure(message)
-                default:
-                    content
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .fieldBackground()
-            .navigationTitle("ruler.title")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("scan.cancel") {
-                        session.cancel()
-                        dismiss()
-                    }
-                }
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            switch session.phase {
+            case .failed(let message):
+                failure(message)
+            default:
+                measureCanvas
             }
         }
         .preferredColorScheme(.dark)
-        .tint(Field.mint)
+        .statusBarHidden(true)
         .onAppear {
             if session.phase == .idle { session.start() }
         }
         .onDisappear { session.cancel() }
     }
 
-    private var content: some View {
+    private var measureCanvas: some View {
         GeometryReader { geometry in
-            VStack(spacing: 0) {
-                RulerViewfinder(session: session)
-                    .frame(minHeight: geometry.size.height * 0.42, maxHeight: .infinity)
-                controls
+            ZStack {
+                viewfinder
+                    .ignoresSafeArea()
+
+                RulerOverlay(session: session)
+                    .allowsHitTesting(false)
+
+                // Measure: small center reticle (fills when a surface is locked).
+                MeasureReticle(locked: session.liveHit != nil || session.usesMockData)
+                    .allowsHitTesting(false)
+
+                VStack(spacing: 0) {
+                    topChrome
+                    Spacer(minLength: 0)
+                    bottomChrome
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, max(12, geometry.safeAreaInsets.bottom > 0 ? 4 : 16))
             }
         }
     }
 
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: Field.gap) {
-            Text(LocalizedStringKey(session.instructionKey))
-                .font(.title3.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-
-            Text("ruler.subtitle")
-                .font(Field.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let hint = session.trackingHintText {
-                FieldNotice(text: hint, warning: true)
+    private var viewfinder: some View {
+        Group {
+            if !session.usesMockData {
+                ARContainerView(
+                    controller: session.arController,
+                    showMeshOverlay: false
+                ) { _ in
+                    // Measure uses the + button; taps on the feed are ignored.
+                }
+                .allowsHitTesting(false)
+            } else {
+                mockPlane
             }
+        }
+    }
 
+    private var topChrome: some View {
+        HStack(alignment: .top) {
+            Button {
+                session.cancel()
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.black.opacity(0.35), in: Circle())
+            }
+            .accessibilityLabel(Text("scan.cancel"))
+
+            Spacer(minLength: 12)
+
+            Text(LocalizedStringKey(session.coachingKey))
+                .font(.subheadline.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.black.opacity(0.4), in: Capsule())
+                .frame(maxWidth: 260)
+
+            Spacer(minLength: 12)
+
+            // Balance the close button so coaching stays centered.
+            Color.clear.frame(width: 40, height: 40)
+        }
+        .padding(.top, 4)
+    }
+
+    private var bottomChrome: some View {
+        VStack(spacing: 14) {
             if session.missedHit {
-                FieldNotice(text: String(localized: "ruler.miss"), warning: true)
-            }
-
-            if let mm = session.distanceMm {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("ruler.distance")
-                        .font(Field.caption)
-                        .foregroundStyle(.secondary)
-                    Text(MeasurementFormatterUtil.shared.formatMm(mm))
-                        .font(Field.reading)
-                        .foregroundStyle(Field.mint)
-                        .accessibilityLabel(Text(MeasurementFormatterUtil.shared.formatMm(mm)))
-                    if let meters = session.distanceMeters {
-                        Text(String(format: String(localized: "ruler.meters"), locale: .current, Double(meters)))
-                            .font(Field.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fieldPanel(dark: true)
-            }
-
-            switch session.phase {
-            case .ready:
-                Button {
-                    session.beginMeasuring()
-                } label: {
-                    Label(session.usesMockData ? "ruler.mock.start" : "ruler.start",
-                          systemImage: "ruler")
-                }
-            case .markFirst, .markSecond:
-                Button {
-                    session.mark()
-                } label: {
-                    Label(session.phase == .markFirst ? "ruler.place_a" : "ruler.place_b",
-                          systemImage: "plus.viewfinder")
-                }
-                // Only wait for the camera session — Measure also lets you tap while tracking settles.
-                .disabled(!session.canMark)
-                HStack(spacing: Field.gap) {
-                    if session.pointA != nil {
-                        Button("ruler.undo") { session.undo() }
-                            .buttonStyle(.plain)
-                            .font(Field.caption.weight(.semibold))
-                            .foregroundStyle(Field.mint)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    Button("ruler.clear") { session.clear() }
-                        .buttonStyle(.plain)
-                        .font(Field.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-            case .measured:
-                Button {
-                    session.beginMeasuring()
-                } label: {
-                    Label("ruler.measure_again", systemImage: "arrow.counterclockwise")
-                }
-                Button("ruler.undo") { session.undo() }
-                    .buttonStyle(.plain)
-                    .font(Field.caption.weight(.semibold))
-                    .foregroundStyle(Field.mint)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            default:
-                EmptyView()
+                Text("ruler.miss")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.red.opacity(0.75), in: Capsule())
+                    .transition(.opacity)
             }
 
             if session.needsCameraAccess {
@@ -138,13 +118,70 @@ struct RulerFlowView: View {
                         UIApplication.shared.open(url)
                     }
                 }
-                .buttonStyle(.plain)
-                .font(Field.caption.weight(.semibold))
-                .foregroundStyle(Field.amber)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.yellow)
             }
+
+            HStack(alignment: .center, spacing: 28) {
+                secondaryControl(
+                    title: "ruler.clear",
+                    systemImage: "trash",
+                    enabled: session.pointA != nil
+                ) {
+                    session.clear()
+                }
+
+                Button {
+                    session.placePoint()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(.white, lineWidth: 4)
+                            .frame(width: 78, height: 78)
+                        Circle()
+                            .fill(session.canPlacePoint ? Color.white : Color.white.opacity(0.35))
+                            .frame(width: 64, height: 64)
+                        Image(systemName: "plus")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(.black)
+                    }
+                }
+                .disabled(!session.canPlacePoint)
+                .accessibilityLabel(Text(session.pointA == nil ? "ruler.place_a" : "ruler.place_b"))
+
+                secondaryControl(
+                    title: "ruler.undo",
+                    systemImage: "arrow.uturn.backward",
+                    enabled: session.pointA != nil
+                ) {
+                    session.undo()
+                }
+            }
+            .padding(.bottom, 8)
         }
-        .buttonStyle(FieldButtonStyle())
-        .padding(Field.inset)
+        .animation(.easeOut(duration: 0.15), value: session.missedHit)
+    }
+
+    private func secondaryControl(
+        title: LocalizedStringKey,
+        systemImage: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.35), in: Circle())
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(.white.opacity(enabled ? 1 : 0.35))
+            .frame(width: 72)
+        }
+        .disabled(!enabled)
+        .accessibilityLabel(Text(title))
     }
 
     private func failure(_ message: String) -> some View {
@@ -155,42 +192,13 @@ struct RulerFlowView: View {
         } actions: {
             Button("scan.retry") { session.start() }
                 .buttonStyle(.borderedProminent)
-        }
-    }
-}
-
-@MainActor
-private struct RulerViewfinder: View {
-    let session: RulerSession
-
-    var body: some View {
-        ZStack {
-            Field.graphite
-            if !session.usesMockData {
-                ARContainerView(
-                    controller: session.arController,
-                    showMeshOverlay: session.arController.isRunning
-                ) { point in
-                    session.mark(at: point)
-                }
-                .allowsHitTesting(session.phase == .markFirst || session.phase == .markSecond)
-            } else {
-                mockPlane
+            Button("scan.cancel") {
+                session.cancel()
+                dismiss()
             }
-
-            if session.arController.isRunning || session.usesMockData {
-                Image(systemName: "scope")
-                    .font(.system(size: 36, weight: .light))
-                    .foregroundStyle(Color.white)
-                    .shadow(color: .black, radius: 1)
-                    .allowsHitTesting(false)
-            }
-
-            RulerOverlay(session: session)
-                .allowsHitTesting(false)
+            .buttonStyle(.bordered)
         }
-        .clipped()
-        .accessibilityHidden(true)
+        .foregroundStyle(.white)
     }
 
     private var mockPlane: some View {
@@ -207,69 +215,129 @@ private struct RulerViewfinder: View {
             context.stroke(grid, with: .color(.white.opacity(0.08)), lineWidth: 1)
             let wall = CGRect(x: size.width * 0.18, y: size.height * 0.2,
                               width: size.width * 0.64, height: size.height * 0.55)
-            context.fill(Path(wall), with: .color(Field.mint.opacity(0.08)))
-            context.stroke(Path(wall), with: .color(.white.opacity(0.7)), lineWidth: 1.5)
+            context.fill(Path(wall), with: .color(Color.white.opacity(0.06)))
+            context.stroke(Path(wall), with: .color(.white.opacity(0.55)), lineWidth: 1.5)
         }
-        .background(Field.graphite)
-        .gesture(
-            SpatialTapGesture()
-                .onEnded { event in
-                    guard session.phase == .markFirst || session.phase == .markSecond else { return }
-                    session.mark(at: event.location)
-                }
-        )
+        .background(Color(white: 0.12))
+        .ignoresSafeArea()
     }
 }
 
-/// Projects marked points and the live rubber-band into the camera view.
+/// Measure’s center aiming dot — solid when a surface is under the reticle.
+private struct MeasureReticle: View {
+    var locked: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(.white.opacity(0.95), lineWidth: 2)
+                .frame(width: 18, height: 18)
+            Circle()
+                .fill(locked ? Color.yellow : Color.white.opacity(0.15))
+                .frame(width: 8, height: 8)
+        }
+        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+    }
+}
+
+/// Projects points, the live rubber-band, and the mid-line distance label.
 private struct RulerOverlay: View {
     let session: RulerSession
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { _ in
-            Canvas { context, size in
-                let project: (SIMD3<Float>) -> CGPoint? = { world in
-                    if session.usesMockData {
-                        // Match mock worldHit mapping roughly into view space.
-                        let x = CGFloat(world.x * 500)
-                        let y = CGFloat((1.2 - world.y) * 800)
-                        return CGPoint(x: min(size.width - 8, max(8, x)),
-                                       y: min(size.height - 8, max(8, y)))
+            GeometryReader { geometry in
+                let size = geometry.size
+                let project = projector(in: size)
+                let a = session.pointA.flatMap(project)
+                let b = session.pointB.flatMap(project)
+                let live = liveEndpoint(project: project, size: size)
+                let lineEnd = b ?? live
+                let showLive = session.pointA != nil && session.pointB == nil && live != nil
+                let mm = session.liveDistanceMm
+
+                ZStack {
+                    if let a, let lineEnd {
+                        Path { path in
+                            path.move(to: a)
+                            path.addLine(to: lineEnd)
+                        }
+                        .stroke(
+                            Color.white,
+                            style: StrokeStyle(
+                                lineWidth: showLive ? 2 : 2.5,
+                                lineCap: .round,
+                                lineJoin: .round
+                            )
+                        )
+                        .shadow(color: .black.opacity(0.35), radius: 1)
+
+                        if let mm {
+                            Text(MeasurementFormatterUtil.shared.formatMm(mm))
+                                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                                .position(midpoint(a, lineEnd))
+                        }
                     }
-                    return session.arController.projectToView(world)
+
+                    if let a {
+                        pointDot(at: a)
+                    }
+                    if let b {
+                        pointDot(at: b)
+                    }
                 }
-
-                var points: [CGPoint?] = []
-                if let a = session.pointA { points.append(project(a)) }
-                if let b = session.pointB { points.append(project(b)) }
-
-                let reticle = session.arController.reticlePoint
-                    ?? CGPoint(x: size.width / 2, y: size.height / 2)
-                let rubber: CGPoint? = (session.phase == .markSecond && session.pointB == nil)
-                    ? reticle : nil
-
-                let stroke = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
-                if points.count == 2, let start = points[0], let end = points[1] {
-                    var line = Path()
-                    line.move(to: start)
-                    line.addLine(to: end)
-                    context.stroke(line, with: .color(Field.mint.opacity(0.95)), style: stroke)
-                } else if let start = points.first ?? nil, let rubber {
-                    var band = Path()
-                    band.move(to: start)
-                    band.addLine(to: rubber)
-                    context.stroke(band, with: .color(Field.mint.opacity(0.55)),
-                                   style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [8, 6]))
-                }
-
-                for (index, point) in points.enumerated() {
-                    guard let point else { continue }
-                    let dot = CGRect(x: point.x - 7, y: point.y - 7, width: 14, height: 14)
-                    context.fill(Path(ellipseIn: dot), with: .color(index == 0 ? Field.mint : Field.amber))
-                    context.stroke(Path(ellipseIn: dot.insetBy(dx: -3, dy: -3)),
-                                   with: .color(.white.opacity(0.9)), lineWidth: 1.5)
-                }
+                .frame(width: size.width, height: size.height)
             }
         }
+        .allowsHitTesting(false)
+    }
+
+    private func projector(in size: CGSize) -> (SIMD3<Float>) -> CGPoint? {
+        { world in
+            if session.usesMockData {
+                let x = CGFloat(world.x * 500)
+                let y = CGFloat((1.2 - world.y) * 800)
+                return CGPoint(
+                    x: min(size.width - 8, max(8, x)),
+                    y: min(size.height - 8, max(8, y))
+                )
+            }
+            return session.arController.projectToView(world)
+        }
+    }
+
+    private func liveEndpoint(
+        project: (SIMD3<Float>) -> CGPoint?,
+        size: CGSize
+    ) -> CGPoint? {
+        guard session.pointA != nil, session.pointB == nil else { return nil }
+        if let live = session.liveHit?.position, let point = project(live) {
+            return point
+        }
+        // Fallback: stretch to the optical center (Measure keeps the tape on the reticle).
+        return session.arController.reticlePoint
+            ?? CGPoint(x: size.width / 2, y: size.height / 2)
+    }
+
+    private func midpoint(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+        CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 18)
+    }
+
+    private func pointDot(at point: CGPoint) -> some View {
+        ZStack {
+            Circle()
+                .fill(.white)
+                .frame(width: 12, height: 12)
+            Circle()
+                .strokeBorder(.black.opacity(0.35), lineWidth: 1)
+                .frame(width: 12, height: 12)
+        }
+        .position(point)
     }
 }

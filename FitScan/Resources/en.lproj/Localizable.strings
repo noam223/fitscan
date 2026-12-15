@@ -34,26 +34,28 @@
 
 /* Ruler */
 "ruler.menu_section" = "Calibration tools";
-"ruler.menu_subtitle" = "Mark two points and read the LiDAR distance.";
-"ruler.menu_footer" = "Use this to check wall-to-wall spans against a tape measure.";
+"ruler.menu_subtitle" = "Measure like Apple Measure — aim, tap +, read the distance.";
+"ruler.menu_footer" = "Compare wall-to-wall spans with a physical tape to check LiDAR accuracy.";
 "ruler.title" = "Ruler";
-"ruler.subtitle" = "Aim the crosshair and place point A, then point B. Compare the reading with a physical tape to understand scan deviation.";
-"ruler.coaching" = "Point the camera at a wall, floor or opening edge.";
-"ruler.mock.coaching" = "Demo ruler — tap two points on the schematic to practice.";
+"ruler.subtitle" = "Aim the center dot and tap + to place each point.";
+"ruler.coaching" = "Move your iPhone to start";
+"ruler.mock.coaching" = "Demo mode — tap + twice to practice";
+"ruler.calibrating" = "Starting camera…";
+"ruler.find_surface" = "Continue moving your iPhone";
 "ruler.start" = "Start ruler";
 "ruler.mock.start" = "Start demo ruler";
-"ruler.mark_a" = "Aim at the surface and mark point A.";
-"ruler.mark_b" = "Aim at the second surface and mark point B.";
-"ruler.place_a" = "Mark point A";
-"ruler.place_b" = "Mark point B";
+"ruler.mark_a" = "Tap + to set the start point";
+"ruler.mark_b" = "Tap + to set the end point";
+"ruler.place_a" = "Add point";
+"ruler.place_b" = "Add point";
 "ruler.camera_start" = "Starting the camera… hold still for a second.";
-"ruler.sweep_hint" = "Sweep slowly across the wall/floor so LiDAR can lock the surface, then mark.";
-"ruler.measured" = "Distance locked. Measure again or undo the last point.";
+"ruler.sweep_hint" = "Sweep slowly across the wall or floor, then tap +.";
+"ruler.measured" = "Tap + to measure again";
 "ruler.distance" = "Distance";
 "ruler.meters" = "%.3f m";
-"ruler.miss" = "No surface under the crosshair. Aim at plaster or a clear edge and try again.";
-"ruler.undo" = "Undo last point";
-"ruler.clear" = "Clear points";
+"ruler.miss" = "No surface found — aim at a wall or floor";
+"ruler.undo" = "Undo";
+"ruler.clear" = "Clear";
 "ruler.measure_again" = "Measure again";
 "ruler.failed" = "Ruler couldn’t start";
 

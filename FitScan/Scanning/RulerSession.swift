@@ -5,26 +5,26 @@ import simd
 
 enum RulerPhase: Equatable {
     case idle
-    case ready
-    case markFirst
-    case markSecond
-    case measured
+    case calibrating
+    case measuring
     case failed(String)
 }
 
-/// Two-point LiDAR ruler for calibration checks (wall-to-wall, opening width, etc.).
+/// Measure-app style two-point ruler: aim center dot, tap +, live tape between points.
 @Observable
 @MainActor
 final class RulerSession {
     private(set) var phase: RulerPhase = .idle
     private(set) var pointA: SIMD3<Float>?
     private(set) var pointB: SIMD3<Float>?
+    /// Live hit under the center reticle (updates continuously while measuring).
+    private(set) var liveHit: SurfaceHit?
     private(set) var missedHit = false
+    private(set) var surfaceReady = false
 
     let usesMockData = !DeviceInfo.supportsLiDAR
     let arController = ARScanController()
 
-    /// Mock world hits keyed by tap X so simulator can still exercise the UI.
     private var mockSeed: Float = 0
     @ObservationIgnored private var work: Task<Void, Never>?
 
@@ -33,8 +33,17 @@ final class RulerSession {
         return simd_distance(pointA, pointB)
     }
 
+    /// Final distance once both points are placed.
     var distanceMm: Int? {
         guard let meters = distanceMeters else { return nil }
+        return Int((meters * MeshGeometry.metersToMm).rounded())
+    }
+
+    /// Live tape length while placing the second point (Measure-style).
+    var liveDistanceMm: Int? {
+        if let distanceMm { return distanceMm }
+        guard let pointA, let live = liveHit?.position else { return nil }
+        let meters = simd_distance(pointA, live)
         return Int((meters * MeshGeometry.metersToMm).rounded())
     }
 
@@ -42,50 +51,51 @@ final class RulerSession {
         !usesMockData && AVCaptureDevice.authorizationStatus(for: .video) == .denied
     }
 
-    /// Mark button: enabled in mock, or once the AR session is actually running.
-    var canMark: Bool {
-        usesMockData || arController.isRunning
+    var canPlacePoint: Bool {
+        if usesMockData { return phase == .measuring }
+        return phase == .measuring && arController.isRunning && liveHit != nil
     }
 
-    var instructionKey: String {
+    var isComplete: Bool { pointA != nil && pointB != nil }
+
+    var coachingKey: String {
         switch phase {
-        case .idle, .ready:
+        case .idle:
             return usesMockData ? "ruler.mock.coaching" : "ruler.coaching"
-        case .markFirst:
-            return usesMockData || arController.isRunning ? "ruler.mark_a" : "ruler.camera_start"
-        case .markSecond:
-            return "ruler.mark_b"
-        case .measured:
+        case .calibrating:
+            return "ruler.calibrating"
+        case .measuring:
+            if !usesMockData, !surfaceReady { return "ruler.find_surface" }
+            if pointA == nil { return "ruler.mark_a" }
+            if pointB == nil { return "ruler.mark_b" }
             return "ruler.measured"
         case .failed:
             return "ruler.failed"
         }
     }
 
-    var trackingHintText: String? {
-        guard !usesMockData, arController.isRunning else { return nil }
-        return arController.trackingHint
-    }
-
     func start() {
         cancel()
-        phase = .ready
+        phase = .calibrating
+        beginSession()
     }
 
-    func beginMeasuring() {
-        guard phase == .ready || phase == .measured else { return }
+    private func beginSession() {
         work?.cancel()
         pointA = nil
         pointB = nil
+        liveHit = nil
         missedHit = false
+        surfaceReady = usesMockData
         mockSeed = 0
 
         if usesMockData {
-            phase = .markFirst
+            phase = .measuring
+            surfaceReady = true
             return
         }
 
-        phase = .markFirst
+        phase = .calibrating
         work = Task {
             let allowed = await AVCaptureDevice.requestAccess(for: .video)
             guard !Task.isCancelled else { return }
@@ -93,65 +103,90 @@ final class RulerSession {
                 fail(String(localized: "scan.error.permission"))
                 return
             }
+            // Wait briefly for ARContainerView.attach — same race Measure avoids by
+            // not enabling + until tracking has a camera frame.
+            for _ in 0..<30 {
+                guard !Task.isCancelled else { return }
+                if arController.hasAttachedView { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard !Task.isCancelled else { return }
             arController.start { [weak self] message in self?.fail(message) }
             await monitor()
         }
     }
 
-    /// Keep tracking / mesh stats fresh so the UI and mark button stay usable (like Measure).
     private func monitor() async {
-        while !Task.isCancelled && arController.isRunning {
+        while !Task.isCancelled && (arController.isRunning || phase == .calibrating) {
             arController.refreshMeshStats()
-            try? await Task.sleep(for: .milliseconds(250))
+            if arController.isRunning {
+                if phase == .calibrating {
+                    phase = .measuring
+                }
+                refreshLiveCursor()
+            }
+            try? await Task.sleep(for: .milliseconds(33)) // ~30 Hz like Measure’s live tape
         }
     }
 
-    func mark(at viewPoint: CGPoint? = nil) {
-        switch phase {
-        case .markFirst, .markSecond:
-            break
-        default:
+    private func refreshLiveCursor() {
+        if usesMockData {
+            liveHit = SurfaceHit(position: SIMD3(0, 1, -2), normal: SIMD3(0, 0, 1), hasPlane: true)
+            surfaceReady = true
             return
         }
-        guard canMark else { return }
+        guard let hit = arController.raycastSurfaceHit(at: nil) else {
+            liveHit = nil
+            // Keep last surfaceReady true once we've seen a plane so UI doesn't flicker.
+            return
+        }
+        liveHit = hit
+        if hit.hasPlane || arController.triangleCount > 400 {
+            surfaceReady = true
+        }
+    }
 
-        guard let hit = worldHit(at: viewPoint) else {
+    /// Places a point at the current center reticle (Measure + button) or a tap location.
+    func placePoint(at viewPoint: CGPoint? = nil) {
+        guard phase == .measuring else { return }
+
+        let hit: SurfaceHit?
+        if usesMockData {
+            mockSeed += 1
+            let x = (viewPoint.map { Float($0.x) } ?? mockSeed * 180) / 500
+            let y = (viewPoint.map { Float($0.y) } ?? 200) / 800
+            hit = SurfaceHit(position: SIMD3(x, 1.2 - y, -2.0), normal: SIMD3(0, 0, 1), hasPlane: true)
+        } else if let viewPoint {
+            hit = arController.raycastSurfaceHit(at: viewPoint)
+        } else {
+            hit = liveHit ?? arController.raycastSurfaceHit(at: nil)
+        }
+
+        guard let hit else {
             missedHit = true
             return
         }
         missedHit = false
+        surfaceReady = true
 
-        if phase == .markFirst {
-            pointA = hit
+        if pointA == nil {
+            pointA = hit.position
             pointB = nil
-            phase = .markSecond
+        } else if pointB == nil {
+            pointB = hit.position
         } else {
-            pointB = hit
-            phase = .measured
-            if !usesMockData {
-                arController.refreshMeshStats()
-            }
+            // Measure: after a completed line, + starts a new measurement from a fresh first point.
+            pointA = hit.position
+            pointB = nil
         }
     }
 
     func undo() {
         missedHit = false
-        switch phase {
-        case .markSecond:
-            pointA = nil
-            phase = .markFirst
-        case .measured:
+        if pointB != nil {
             pointB = nil
-            phase = .markSecond
-            if !usesMockData, !arController.isRunning {
-                work?.cancel()
-                work = Task {
-                    arController.start { [weak self] message in self?.fail(message) }
-                    await monitor()
-                }
-            }
-        default:
-            break
+        } else if pointA != nil {
+            pointA = nil
         }
     }
 
@@ -160,9 +195,6 @@ final class RulerSession {
         pointB = nil
         missedHit = false
         mockSeed = 0
-        if phase == .measured || phase == .markFirst || phase == .markSecond {
-            phase = usesMockData || arController.isRunning ? .markFirst : .ready
-        }
     }
 
     func cancel() {
@@ -172,7 +204,9 @@ final class RulerSession {
         phase = .idle
         pointA = nil
         pointB = nil
+        liveHit = nil
         missedHit = false
+        surfaceReady = false
         mockSeed = 0
     }
 
@@ -183,15 +217,6 @@ final class RulerSession {
         phase = .failed(message)
         pointA = nil
         pointB = nil
-    }
-
-    private func worldHit(at viewPoint: CGPoint?) -> SIMD3<Float>? {
-        if usesMockData {
-            mockSeed += 1
-            let x = (viewPoint.map { Float($0.x) } ?? mockSeed * 180) / 500
-            let y = (viewPoint.map { Float($0.y) } ?? 200) / 800
-            return SIMD3(x, 1.2 - y, -2.0)
-        }
-        return arController.raycastSurface(at: viewPoint)
+        liveHit = nil
     }
 }

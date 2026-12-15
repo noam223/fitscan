@@ -8,6 +8,31 @@ import ARKit
 import RealityKit
 #endif
 
+/// A surface hit for the Measure-style ruler (position + approximate normal).
+struct SurfaceHit: Equatable {
+    var position: SIMD3<Float>
+    /// Unit normal pointing out of the surface (ARKit raycast Y axis when from a plane).
+    var normal: SIMD3<Float>
+    /// True when ARKit locked a plane (not a bare mesh triangle).
+    var hasPlane: Bool
+
+#if canImport(ARKit)
+    init(from transform: simd_float4x4, hasPlane: Bool) {
+        position = SIMD3(transform.columns.3.x, transform.columns.3.y, transform.columns.3.z)
+        let y = SIMD3(transform.columns.1.x, transform.columns.1.y, transform.columns.1.z)
+        let length = simd_length(y)
+        normal = length > 1e-5 ? y / length : SIMD3(0, 1, 0)
+        self.hasPlane = hasPlane
+    }
+#endif
+
+    init(position: SIMD3<Float>, normal: SIMD3<Float>, hasPlane: Bool) {
+        self.position = position
+        self.normal = normal
+        self.hasPlane = hasPlane
+    }
+}
+
 /// Owns the AR session, mesh accumulation, and screen→world raycasts.
 /// The simulator uses the demo path without attaching an AR view.
 @Observable
@@ -24,6 +49,9 @@ final class ARScanController {
 #if canImport(ARKit)
     @ObservationIgnored private weak var arView: ARView?
     @ObservationIgnored private var sessionDelegateBox: ARSessionDelegateBox?
+
+    /// True once `ARContainerView` has handed over the live AR view.
+    var hasAttachedView: Bool { arView != nil }
 
     func attach(arView: ARView) {
         self.arView = arView
@@ -90,16 +118,24 @@ final class ARScanController {
 
     /// Ruler / calibration hits — Measure-style priority: plane geometry → estimates → LiDAR mesh.
     func raycastSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? {
-        if let hit = raycast(at: viewPoint, alignments: [.any, .vertical, .horizontal]) {
-            return hit
-        }
-        return raycastMeshSurface(at: viewPoint)
+        raycastSurfaceHit(at: viewPoint)?.position
     }
 
-    private func raycast(
+    /// Includes surface normal (Y axis of the raycast result) for Measure-style reticle tilt.
+    func raycastSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? {
+        if let hit = raycastHit(at: viewPoint, alignments: [.any, .vertical, .horizontal]) {
+            return hit
+        }
+        if let point = raycastMeshSurface(at: viewPoint) {
+            return SurfaceHit(position: point, normal: SIMD3(0, 1, 0), hasPlane: false)
+        }
+        return nil
+    }
+
+    private func raycastHit(
         at viewPoint: CGPoint?,
         alignments: [ARRaycastQuery.TargetAlignment]
-    ) -> SIMD3<Float>? {
+    ) -> SurfaceHit? {
         guard let arView, isRunning else { return nil }
         let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
 
@@ -109,8 +145,8 @@ final class ARScanController {
                 allowing: .existingPlaneGeometry,
                 alignment: alignment
             )
-            if let hit = geometryHits.first?.worldTransform.translation {
-                return hit
+            if let result = geometryHits.first {
+                return SurfaceHit(from: result.worldTransform, hasPlane: true)
             }
         }
         for alignment in alignments {
@@ -119,11 +155,18 @@ final class ARScanController {
                 allowing: .estimatedPlane,
                 alignment: alignment
             )
-            if let hit = estimated.first?.worldTransform.translation {
-                return hit
+            if let result = estimated.first {
+                return SurfaceHit(from: result.worldTransform, hasPlane: true)
             }
         }
         return nil
+    }
+
+    private func raycast(
+        at viewPoint: CGPoint?,
+        alignments: [ARRaycastQuery.TargetAlignment]
+    ) -> SIMD3<Float>? {
+        raycastHit(at: viewPoint, alignments: alignments)?.position
     }
 
     /// Closest LiDAR mesh triangle along the camera ray (works before ARKit finishes plane detection).
@@ -282,6 +325,7 @@ final class ARScanController {
         return SIMD3(pointer[0], pointer[1], pointer[2])
     }
 #else
+    var hasAttachedView: Bool { false }
     var cameraWorldPosition: SIMD3<Float>? { nil }
     var reticlePoint: CGPoint? { nil }
 
@@ -292,6 +336,7 @@ final class ARScanController {
     func stop() {}
     func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? { nil }
     func raycastSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? { nil }
+    func raycastSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? { nil }
     func cameraRay(at viewPoint: CGPoint?) -> CornerRay? { nil }
     func projectToView(_ world: SIMD3<Float>) -> CGPoint? { nil }
     @discardableResult

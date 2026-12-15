@@ -34,26 +34,28 @@
 
 /* Ruler */
 "ruler.menu_section" = "כלי כיול";
-"ruler.menu_subtitle" = "סמנו שתי נקודות וקראו את מרחק ה־LiDAR.";
-"ruler.menu_footer" = "השוו מול מטר מדידה כדי להבין סטיות בין קירות ופתחים.";
+"ruler.menu_subtitle" = "מדידה כמו באפליקציית «מדידה» — כוונו, לחצו +, וקראו את המרחק.";
+"ruler.menu_footer" = "השוו מול מטר פיזי כדי לבדוק את דיוק ה־LiDAR.";
 "ruler.title" = "סרגל";
-"ruler.subtitle" = "כוונו את הצלב וסמנו נקודה A ואז B. השוו למטר פיזי כדי להבין את סטיית הסריקה.";
-"ruler.coaching" = "כוונו את המצלמה לקיר, לרצפה או לקצה פתח.";
-"ruler.mock.coaching" = "סרגל הדגמה — לחצו על שתי נקודות בסכמה לתרגול.";
+"ruler.subtitle" = "כוונו את הנקודה במרכז ולחצו + לכל נקודה.";
+"ruler.coaching" = "הזיזו את האייפון כדי להתחיל";
+"ruler.mock.coaching" = "מצב הדגמה — לחצו + פעמיים לתרגול";
+"ruler.calibrating" = "המצלמה עולה…";
+"ruler.find_surface" = "המשיכו להזיז את האייפון";
 "ruler.start" = "התחלת סרגל";
 "ruler.mock.start" = "התחלת סרגל הדגמה";
-"ruler.mark_a" = "כוונו למשטח וסמנו נקודה A.";
-"ruler.mark_b" = "כוונו למשטח השני וסמנו נקודה B.";
-"ruler.place_a" = "סימון נקודה A";
-"ruler.place_b" = "סימון נקודה B";
+"ruler.mark_a" = "לחצו + לנקודת ההתחלה";
+"ruler.mark_b" = "לחצו + לנקודת הסיום";
+"ruler.place_a" = "הוספת נקודה";
+"ruler.place_b" = "הוספת נקודה";
 "ruler.camera_start" = "המצלמה עולה… החזיקו יציב שנייה.";
-"ruler.sweep_hint" = "סרקו לאט על הקיר/רצפה כדי שה־LiDAR ינעל משטח, ואז סמנו.";
-"ruler.measured" = "המרחק ננעל. מדדו שוב או בטלו את הנקודה האחרונה.";
+"ruler.sweep_hint" = "סרקו לאט על הקיר או הרצפה, ואז לחצו +.";
+"ruler.measured" = "לחצו + למדידה חדשה";
 "ruler.distance" = "מרחק";
 "ruler.meters" = "%.3f מ׳";
-"ruler.miss" = "אין משטח תחת הצלב. כוונו לטיח או לקצה ברור ונסו שוב.";
-"ruler.undo" = "ביטול נקודה אחרונה";
-"ruler.clear" = "ניקוי נקודות";
+"ruler.miss" = "לא נמצא משטח — כוונו לקיר או לרצפה";
+"ruler.undo" = "ביטול";
+"ruler.clear" = "ניקוי";
 "ruler.measure_again" = "מדידה מחדש";
 "ruler.failed" = "לא ניתן להפעיל את הסרגל";
 
