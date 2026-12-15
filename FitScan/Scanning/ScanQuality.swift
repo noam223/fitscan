@@ -41,6 +41,7 @@ enum ScanImprovementTip: String, Equatable, CaseIterable {
     case avoidMirrors = "scan.improve.avoid_mirrors"
     case remakeCorners = "scan.improve.remake_corners"
     case cornerSpread = "scan.improve.corner_spread"
+    case scanEdges = "scan.improve.scan_edges"
 
     var localizationKey: String { rawValue }
 }

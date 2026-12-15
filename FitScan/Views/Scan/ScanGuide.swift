@@ -71,7 +71,11 @@ struct ScanGuide: View {
         case .capturing:
             if demo { return String(localized: "scan.mock.capturing") }
             if !session.arController.isRunning { return String(localized: "scan.camera_start") }
-            return session.arController.trackingHint ?? String(localized: "scan.capturing")
+            if let hint = session.arController.trackingHint { return hint }
+            if session.missedEdge { return String(localized: "scan.measure_miss") }
+            return session.liveWallCorners == nil
+                ? String(localized: "scan.capturing")
+                : String(localized: "scan.outline_ready")
         case .markEdges:
             if demo { return String(localized: "scan.mock.edge") }
             if let hint = session.arController.trackingHint { return hint }
@@ -107,7 +111,17 @@ struct ScanGuide: View {
             case .capturing where !session.usesMockData:
                 liveQualityMeter
                 meshProgress
-                Button("scan.mark_edges") { session.beginMarking() }
+                Button {
+                    session.measureWall()
+                } label: {
+                    Label("scan.measure_wall", systemImage: "ruler")
+                }
+                .disabled(!session.canMarkEdges)
+                Button("scan.mark_manually") { session.beginMarking() }
+                    .buttonStyle(.plain)
+                    .font(Field.caption.weight(.semibold))
+                    .foregroundStyle(Field.mint)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .disabled(!session.canMarkEdges)
             case .markEdges:
                 if !session.usesMockData { liveQualityMeter }
@@ -129,7 +143,9 @@ struct ScanGuide: View {
         case .idle, .coaching, .capturing:
             return String(localized: "scan.tip.mirrors")
         case .markEdges:
-            return String(localized: "scan.mark_tip")
+            return session.autoDetectFailed
+                ? String(localized: "scan.auto_failed")
+                : String(localized: "scan.mark_tip")
         default:
             return nil
         }

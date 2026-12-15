@@ -16,8 +16,8 @@ struct ScanViewfinder: View {
                     session.markEdge(at: point)
                 }
                 .allowsHitTesting(session.phase == .markEdges)
-                if session.phase == .markEdges {
-                    LiveCornerFrameOverlay(session: session)
+                if showsOutline {
+                    WallOutlineOverlay(session: session)
                         .allowsHitTesting(false)
                 }
                 if session.arController.isRunning {
@@ -50,6 +50,15 @@ struct ScanViewfinder: View {
         .accessibilityHidden(true)
     }
 
+    private var showsOutline: Bool {
+        switch session.phase {
+        case .capturing, .markEdges, .sampleProfile:
+            return session.arController.isRunning
+        default:
+            return false
+        }
+    }
+
     /// Show reconstructed triangles while capturing and marking edges.
     private var showsLiveMesh: Bool {
         switch session.phase {
@@ -61,73 +70,57 @@ struct ScanViewfinder: View {
     }
 }
 
-/// Draws the growing corner frame in screen space so lines stay put while aiming the next corner.
-private struct LiveCornerFrameOverlay: View {
+/// Wall outline drawn over the camera: the edges found in the mesh while capturing, or the
+/// corners marked so far by hand. World points are re-projected every frame so the lines stay
+/// on the wall as the phone moves.
+private struct WallOutlineOverlay: View {
     let session: ScanSession
 
     var body: some View {
-        GeometryReader { geo in
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { _ in
-                Canvas { context, size in
-                    let marked = session.markedScreenPoints
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { _ in
+            Canvas { context, size in
+                let project = { (world: SIMD3<Float>) in session.arController.projectToView(world) }
+                if session.phase == .markEdges {
+                    let marked = session.markedWorldCorners.map(project)
                     let reticle = session.arController.reticlePoint
                         ?? CGPoint(x: size.width / 2, y: size.height / 2)
-                    CornerFrameDrawing.draw(
-                        in: &context,
-                        marked: marked,
-                        rubberBand: marked.count < 4 ? reticle : nil,
-                        closeFrame: marked.count == 4
-                    )
+                    OutlineDrawing.draw(in: &context, points: marked,
+                                        closed: marked.count == 4,
+                                        rubberBand: marked.count < 4 ? reticle : nil)
+                } else if let corners = session.liveWallCorners {
+                    OutlineDrawing.draw(in: &context, points: corners.inOrder.map(project),
+                                        closed: true, rubberBand: nil)
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 }
 
-private enum CornerFrameDrawing {
-    static func draw(
-        in context: inout GraphicsContext,
-        marked: [CGPoint],
-        rubberBand: CGPoint?,
-        closeFrame: Bool
-    ) {
-        guard !marked.isEmpty else {
-            if let rubberBand {
-                let tip = CGRect(x: rubberBand.x - 5, y: rubberBand.y - 5, width: 10, height: 10)
-                context.stroke(Path(ellipseIn: tip), with: .color(Field.mint.opacity(0.7)), lineWidth: 2)
-            }
-            return
-        }
-
-        // Draw each confirmed segment on its own so a missing point never “resets” the frame.
+private enum OutlineDrawing {
+    /// Points behind the camera come back nil; only the segments touching them are skipped.
+    static func draw(in context: inout GraphicsContext, points: [CGPoint?], closed: Bool,
+                     rubberBand: CGPoint?) {
         let stroke = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
-        for index in 1..<marked.count {
+        var pairs = points.indices.dropFirst().map { (points[$0 - 1], points[$0]) }
+        if closed, points.count >= 3 { pairs.append((points[points.count - 1], points[0])) }
+        for case let (start?, end?) in pairs {
             var segment = Path()
-            segment.move(to: marked[index - 1])
-            segment.addLine(to: marked[index])
+            segment.move(to: start)
+            segment.addLine(to: end)
             context.stroke(segment, with: .color(Field.mint.opacity(0.95)), style: stroke)
         }
-        if let rubberBand, let last = marked.last {
+        if let rubberBand, let last = points.last ?? nil {
             var band = Path()
             band.move(to: last)
             band.addLine(to: rubberBand)
-            context.stroke(
-                band,
-                with: .color(Field.mint.opacity(0.55)),
-                style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [8, 6])
-            )
-        } else if closeFrame, marked.count >= 2 {
-            var close = Path()
-            close.move(to: marked[marked.count - 1])
-            close.addLine(to: marked[0])
-            context.stroke(close, with: .color(Field.mint.opacity(0.95)), style: stroke)
+            context.stroke(band, with: .color(Field.mint.opacity(0.55)),
+                           style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [8, 6]))
         }
-
-        for point in marked {
+        for case let point? in points {
             let dot = CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12)
             context.fill(Path(ellipseIn: dot), with: .color(Field.mint))
-            context.stroke(Path(ellipseIn: dot.insetBy(dx: -3, dy: -3)), with: .color(.white.opacity(0.85)), lineWidth: 1.5)
+            context.stroke(Path(ellipseIn: dot.insetBy(dx: -3, dy: -3)),
+                           with: .color(.white.opacity(0.85)), lineWidth: 1.5)
         }
     }
 }
@@ -257,11 +250,11 @@ private struct WallDrawing: View {
                 .filter { $0.rawValue < markedCount }
                 .map(cornerPoint)
             if !markedPoints.isEmpty {
-                CornerFrameDrawing.draw(
+                OutlineDrawing.draw(
                     in: &context,
-                    marked: markedPoints,
-                    rubberBand: marking.map(cornerPoint),
-                    closeFrame: markedCount >= 4
+                    points: markedPoints.map { Optional($0) },
+                    closed: markedCount >= 4,
+                    rubberBand: marking.map(cornerPoint)
                 )
             }
 

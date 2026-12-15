@@ -199,7 +199,13 @@
 "scan.retake" = "Scan again";
 "scan.no_lidar.message" = "Measuring a wall requires a device with LiDAR.";
 "scan.camera_start" = "Starting the camera…";
-"scan.capturing" = "Sweep slowly across the wall, floor to ceiling.";
+"scan.capturing" = "Sweep slowly across the whole wall — floor to ceiling and into both side corners.";
+"scan.outline_ready" = "Wall found. When the green outline matches the wall, aim at it and tap Measure wall.";
+"scan.measure_wall" = "Measure wall";
+"scan.mark_manually" = "Mark corners manually";
+"scan.measure_miss" = "No wall under the crosshair. Aim at the middle of the wall and try again.";
+"scan.auto_failed" = "Couldn’t find the wall’s edges in the mesh. Scan the corners too, or mark the four corners by hand.";
+"scan.improve.scan_edges" = "Also scan the floor, ceiling and both side walls near the corners so the edges are measured exactly.";
 "scan.tracking.initializing" = "Move the phone slowly to establish tracking.";
 "scan.tracking.motion" = "Slow down to restore tracking.";
 "scan.tracking.features" = "Aim at a well-lit corner to restore tracking.";

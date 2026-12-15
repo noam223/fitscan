@@ -13,7 +13,8 @@ enum ScanPhase: Equatable {
     case failed(String)
 }
 
-/// Four wall corners, clockwise from bottom-left — improves width/height vs mid-height edges alone.
+/// Four wall corners, clockwise from bottom-left. Used for manual marking when the wall's
+/// edges can't be found in the mesh.
 enum EdgeMarkStep: Int, CaseIterable, Equatable {
     case bottomLeft
     case bottomRight
@@ -52,6 +53,8 @@ struct WallCornerHits: Equatable {
     var bottomRight: SIMD3<Float>
     var topRight: SIMD3<Float>
     var topLeft: SIMD3<Float>
+
+    var inOrder: [SIMD3<Float>] { [bottomLeft, bottomRight, topRight, topLeft] }
 }
 
 /// Coordinates a wall scan. On Simulator / devices without LiDAR, produces mock results.
@@ -61,25 +64,25 @@ final class ScanSession {
     private(set) var phase: ScanPhase = .idle
     private(set) var edgeStep: EdgeMarkStep = .bottomLeft
     private(set) var missedEdge = false
+    /// The mesh didn't show the wall's edges, so the user is marking corners by hand.
+    private(set) var autoDetectFailed = false
     /// Corners marked so far (for mock overlay + undo).
     private(set) var markedCornerCount = 0
-    /// Screen-space marks for the on-screen frame (stable while the camera moves).
-    private(set) var markedScreenPoints: [CGPoint] = []
+    /// Wall outline found in the current mesh under the reticle, refreshed while capturing.
+    private(set) var liveWallCorners: WallCornerHits?
     var mockScenario: MockScanScenario = .nicheWithSkirting
 
     let usesMockData = !DeviceInfo.supportsLiDAR
     let arController = ARScanController()
 
     private let estimator = DimensionEstimator()
-    private var bottomLeftHit: SIMD3<Float>?
-    private var bottomRightHit: SIMD3<Float>?
-    private var topRightHit: SIMD3<Float>?
-    private var topLeftHit: SIMD3<Float>?
+    private var markedHits: [EdgeMarkStep: SIMD3<Float>] = [:]
     private var cornerRays: [EdgeMarkStep: CornerRay] = [:]
+    private var wallAnchor: SIMD3<Float>?
     private var startedAt: Date?
     @ObservationIgnored private var work: Task<Void, Never>?
 
-    /// Minimum mesh before corner marking is unlocked.
+    /// Minimum mesh before measuring is unlocked.
     let meshTarget = LiveScanQuality.minimumTriangles
 
     /// Live quality % + tip while capturing / marking (before final ±).
@@ -92,6 +95,11 @@ final class ScanSession {
 
     var canMarkEdges: Bool {
         arController.isTrackingNormal && arController.triangleCount >= meshTarget
+    }
+
+    /// Manually marked corners in mark order (BL → BR → TR → TL).
+    var markedWorldCorners: [SIMD3<Float>] {
+        EdgeMarkStep.allCases.prefix(markedCornerCount).compactMap { markedHits[$0] }
     }
 
     var needsCameraAccess: Bool {
@@ -125,20 +133,61 @@ final class ScanSession {
 
             startedAt = Date()
             arController.start { [weak self] message in self?.fail(message) }
-            var lastReady = Date()
-            while !Task.isCancelled && arController.isRunning {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-                arController.refreshMeshStats()
-                let ready = phase == .markEdges ? arController.isTrackingNormal : canMarkEdges
-                if ready {
-                    lastReady = Date()
-                } else if Date().timeIntervalSince(lastReady) > 30 {
-                    fail(String(localized: "scan.error.insufficient_mesh"))
-                    return
-                }
+            await monitor()
+        }
+    }
+
+    /// Tracking / mesh telemetry, plus a live wall outline about once a second while capturing.
+    private func monitor() async {
+        var lastReady = Date()
+        var tick = 0
+        while !Task.isCancelled && arController.isRunning {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            arController.refreshMeshStats()
+            let ready = phase == .markEdges ? arController.isTrackingNormal : canMarkEdges
+            if ready {
+                lastReady = Date()
+            } else if Date().timeIntervalSince(lastReady) > 30 {
+                fail(String(localized: "scan.error.insufficient_mesh"))
+                return
+            }
+
+            tick += 1
+            if phase == .capturing, tick % 4 == 0, ready {
+                await refreshLiveOutline()
             }
         }
+    }
+
+    private func refreshLiveOutline() async {
+        guard let anchor = arController.raycastWorldPosition(at: nil) else {
+            liveWallCorners = nil
+            return
+        }
+        let vertices = arController.collectMeshVertices().vertices
+        let camera = arController.cameraWorldPosition
+        let detection = await Task.detached(priority: .utility) {
+            WallBoundsDetector.detect(vertices: vertices, anchor: anchor, camera: camera)
+        }.value
+        guard !Task.isCancelled, phase == .capturing else { return }
+        liveWallCorners = detection?.corners
+    }
+
+    /// One tap: take the wall under the reticle and find its edges in the mesh.
+    func measureWall() {
+        guard phase == .capturing else { return }
+        if usesMockData {
+            sampleProfile()
+            return
+        }
+        guard canMarkEdges, let anchor = arController.raycastWorldPosition(at: nil) else {
+            missedEdge = true
+            return
+        }
+        missedEdge = false
+        wallAnchor = anchor
+        sampleProfile()
     }
 
     func beginMarking() {
@@ -158,18 +207,8 @@ final class ScanSession {
             }
         }
         missedEdge = false
-        switch edgeStep {
-        case .bottomLeft: bottomLeftHit = hit
-        case .bottomRight: bottomRightHit = hit
-        case .topRight: topRightHit = hit
-        case .topLeft: topLeftHit = hit
-        }
+        markedHits[edgeStep] = hit
         cornerRays[edgeStep] = usesMockData ? nil : arController.cameraRay(at: point)
-        let screen = point ?? arController.reticlePoint ?? markedScreenPoints.last ?? .zero
-        if markedScreenPoints.count > edgeStep.rawValue {
-            markedScreenPoints = Array(markedScreenPoints.prefix(edgeStep.rawValue))
-        }
-        markedScreenPoints.append(screen)
         markedCornerCount = edgeStep.rawValue + 1
         if let next = edgeStep.next {
             edgeStep = next
@@ -183,34 +222,18 @@ final class ScanSession {
             resetEdges()
             return
         }
-        switch edgeStep {
-        case .bottomLeft:
-            break
-        case .bottomRight:
-            bottomLeftHit = nil
-        case .topRight:
-            bottomRightHit = nil
-        case .topLeft:
-            topRightHit = nil
-        }
+        markedHits[previous] = nil
         cornerRays[previous] = nil
-        if !markedScreenPoints.isEmpty {
-            markedScreenPoints.removeLast()
-        }
         edgeStep = previous
         markedCornerCount = previous.rawValue
         missedEdge = false
     }
 
     func resetEdges() {
-        bottomLeftHit = nil
-        bottomRightHit = nil
-        topRightHit = nil
-        topLeftHit = nil
+        markedHits = [:]
         cornerRays = [:]
         edgeStep = .bottomLeft
         markedCornerCount = 0
-        markedScreenPoints = []
         missedEdge = false
     }
 
@@ -236,26 +259,35 @@ final class ScanSession {
             return
         }
 
-        guard let corners = completedCorners else {
-            fail(String(localized: "scan.error.missing_edges"))
-            return
-        }
-
         arController.refreshMeshStats()
         let mesh = arController.collectMeshVertices()
-        let left = (corners.bottomLeft + corners.topLeft) / 2
-        let right = (corners.bottomRight + corners.topRight) / 2
-        let input = WallEstimateInput(
+        let camera = arController.cameraWorldPosition
+        var input = WallEstimateInput(
             vertices: mesh.vertices,
-            corners: corners,
+            corners: WallCornerHits(bottomLeft: .zero, bottomRight: .zero, topRight: .zero, topLeft: .zero),
             triangleCount: mesh.triangleCount,
             coverageScore: arController.coverageScore,
             trackingNormal: arController.isTrackingNormal,
             durationSeconds: elapsedSeconds,
-            skirting: estimateSkirting(vertices: mesh.vertices, left: left, right: right),
-            cameraPosition: arController.cameraWorldPosition,
-            cornerRays: completedCornerRays
+            cameraPosition: camera
         )
+
+        if let corners = completedCorners {
+            input.corners = corners
+            input.cornerRays = completedCornerRays
+        } else if let anchor = wallAnchor,
+                  let detection = WallBoundsDetector.detect(vertices: mesh.vertices, anchor: anchor, camera: camera) {
+            input.corners = detection.corners
+            input.autoBoundedEdges = detection.boundedEdges
+        } else {
+            // Edges not visible in the mesh: keep the session running and mark by hand.
+            wallAnchor = nil
+            autoDetectFailed = true
+            resetEdges()
+            phase = .markEdges
+            work = Task { await monitor() }
+            return
+        }
 
         arController.stop()
         switch estimator.estimateWall(input) {
@@ -272,46 +304,15 @@ final class ScanSession {
         arController.stop()
         phase = .idle
         startedAt = nil
+        wallAnchor = nil
+        liveWallCorners = nil
+        autoDetectFailed = false
         resetEdges()
     }
 
     private func fail(_ message: String) {
         cancel()
         phase = .failed(message)
-    }
-
-    /// Heuristic skirting: look for a forward bump near the floor in the wall strip.
-    private func estimateSkirting(vertices: [SIMD3<Float>], left: SIMD3<Float>, right: SIMD3<Float>) -> SkirtingInfo {
-        let mid = (left + right) / 2
-        let nearFloor = vertices.filter { p in
-            abs(p.x - mid.x) < 1.2
-                && abs(p.z - mid.z) < 1.2
-                && p.y > mid.y - 1.6
-                && p.y < mid.y - 0.2
-        }
-        guard nearFloor.count > 30 else { return .none }
-
-        // Compare depth of lowest band vs band just above (~12–20 cm).
-        let sorted = nearFloor.sorted { $0.y < $1.y }
-        let lowBand = Array(sorted.prefix(max(10, sorted.count / 5)))
-        let higherStart = sorted.count / 4
-        let highBand = Array(sorted[higherStart..<min(sorted.count, higherStart + lowBand.count)])
-        guard !lowBand.isEmpty, !highBand.isEmpty else { return .none }
-
-        let planeGuess = MeshGeometry.fitPlane(points: highBand)?.plane
-        guard let plane = planeGuess else { return .none }
-
-        let lowOffset = lowBand.map { abs(plane.signedDistance($0)) }.reduce(0, +) / Float(lowBand.count)
-        let highOffset = highBand.map { abs(plane.signedDistance($0)) }.reduce(0, +) / Float(highBand.count)
-        let thicknessM = max(0, lowOffset - highOffset)
-
-        // Polymer skirting ~8–20 mm; ignore noise under 6 mm.
-        guard thicknessM >= 0.006, thicknessM <= 0.04 else { return .none }
-
-        let heightM = (lowBand.map(\.y).max() ?? 0) - (lowBand.map(\.y).min() ?? 0)
-        let heightMm = Int((max(heightM, 0.04) * 1000).rounded())
-        let thicknessMm = Int((thicknessM * 1000).rounded())
-        return .leftInPlace(heightMm: min(120, max(40, heightMm)), thicknessMm: thicknessMm)
     }
 
     /// Rays in BL, BR, TR, TL order, or nil if any corner lacks one.
@@ -321,10 +322,10 @@ final class ScanSession {
     }
 
     private var completedCorners: WallCornerHits? {
-        guard let bl = bottomLeftHit,
-              let br = bottomRightHit,
-              let tr = topRightHit,
-              let tl = topLeftHit
+        guard let bl = markedHits[.bottomLeft],
+              let br = markedHits[.bottomRight],
+              let tr = markedHits[.topRight],
+              let tl = markedHits[.topLeft]
         else { return nil }
         return WallCornerHits(bottomLeft: bl, bottomRight: br, topRight: tr, topLeft: tl)
     }

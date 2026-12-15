@@ -26,14 +26,12 @@ struct WallEstimateInput {
     var coverageScore: Double
     var trackingNormal: Bool
     var durationSeconds: Double
-    var skirting: SkirtingInfo
     /// Used to keep the wall face nearest the phone and reject mirror phantoms behind glass.
     var cameraPosition: SIMD3<Float>? = nil
     /// Camera rays at each mark, in BL, BR, TR, TL order.
     var cornerRays: [CornerRay]? = nil
-
-    var left: SIMD3<Float> { (corners.bottomLeft + corners.topLeft) / 2 }
-    var right: SIMD3<Float> { (corners.bottomRight + corners.topRight) / 2 }
+    /// Set when the corners came from `WallBoundsDetector`: edges that met a real surface.
+    var autoBoundedEdges: Int? = nil
 }
 
 struct CornerRay: Equatable {
@@ -196,7 +194,11 @@ struct DimensionEstimator {
             uncertainty += 2
         }
         if fitted.rejectedRatio > 0.25 { uncertainty += 2 }
-        if input.cornerRays == nil { uncertainty += 2 }
+        if let bounded = input.autoBoundedEdges {
+            if bounded < 4 { uncertainty += 2 }
+        } else if input.cornerRays == nil {
+            uncertainty += 2
+        }
         let conf = confidence(for: uncertainty)
         let heightUncertainty = uncertainty + 1
 
@@ -205,7 +207,12 @@ struct DimensionEstimator {
         if analysis.coverageRatio < 0.45 { tips.append(ScanImprovementTip.coverCorners.localizationKey) }
         if !input.trackingNormal { tips.append(ScanImprovementTip.keepSteady.localizationKey) }
         if fitted.rejectedRatio > 0.25 { tips.append(ScanImprovementTip.avoidMirrors.localizationKey) }
-        if cornerShiftMm > 100 { tips.append(ScanImprovementTip.remakeCorners.localizationKey) }
+        if input.autoBoundedEdges == nil, cornerShiftMm > 100 {
+            tips.append(ScanImprovementTip.remakeCorners.localizationKey)
+        }
+        if let bounded = input.autoBoundedEdges, bounded < 4 {
+            tips.append(ScanImprovementTip.scanEdges.localizationKey)
+        }
         if widthSpreadMm > 25 || heightSpreadMm > 30 {
             tips.append(ScanImprovementTip.cornerSpread.localizationKey)
         }
@@ -223,12 +230,64 @@ struct DimensionEstimator {
             ),
             depth: .empty,
             profileSamples: analysis.samples,
-            skirting: input.skirting,
+            skirting: detectSkirting(strip: strip, frame: frame, floorY: heightMin, camera: input.cameraPosition),
             capture: .current(duration: input.durationSeconds, triangles: input.triangleCount),
             isMock: false,
             improvementTips: tips
         )
         return .success(result)
+    }
+
+    /// Skirting shows as a flat step of 7–25 mm proud of the wall, running from the floor to a
+    /// clean top edge across most of the width. Tiles cover the whole reference band too, and the
+    /// rounded mesh at the floor joint tapers off with height, so neither passes.
+    func detectSkirting(strip: [SIMD3<Float>], frame: WallFrame, floorY: Float,
+                        camera: SIMD3<Float>?) -> SkirtingInfo {
+        guard let camera else { return .none }
+        let toward: Float = simd_dot(frame.zAxis, camera - frame.origin) >= 0 ? 1 : -1
+        let locals = strip.map { MeshGeometry.toLocal($0, frame: frame) }
+        let columns = 8
+        let span = frame.widthMeters * 0.8
+        var evaluated = 0
+        var steps: [Float] = []
+
+        func offset(_ points: [SIMD3<Float>], _ y0: Float, _ y1: Float) -> Float? {
+            let zs = points.filter { $0.y >= floorY + y0 && $0.y < floorY + y1 }.map { $0.z * toward }
+            return zs.count >= 4 ? median(zs) : nil
+        }
+
+        for column in 0..<columns {
+            let x0 = frame.widthMeters * 0.1 + span * Float(column) / Float(columns)
+            let x1 = x0 + span / Float(columns)
+            let points = locals.filter { $0.x >= x0 && $0.x < x1 }
+            guard let low = offset(points, 0.03, 0.065),
+                  let high = offset(points, 0.065, 0.10),
+                  let reference = offset(points, 0.18, 0.45)
+            else { continue }
+            evaluated += 1
+            let a = low - reference, b = high - reference
+            if a >= 0.007, a <= 0.025, b >= 0.006, abs(a - b) <= 0.004 {
+                steps.append((a + b) / 2)
+            }
+        }
+        guard evaluated >= 4, Float(steps.count) >= Float(evaluated) * 0.75 else { return .none }
+        let thickness = median(steps)
+
+        let inner = locals.filter { $0.x >= frame.widthMeters * 0.1 && $0.x < frame.widthMeters * 0.9 }
+        guard let reference = offset(inner, 0.18, 0.45) else { return .none }
+        var topMeters: Float = 0.08
+        for y in stride(from: Float(0.06), through: 0.16, by: 0.01) {
+            guard let band = offset(inner, y, y + 0.01) else { continue }
+            if band - reference < thickness / 2 { break }
+            topMeters = y + 0.01
+        }
+        return .leftInPlace(heightMm: min(120, max(40, Int((topMeters * 1000).rounded()))),
+                            thicknessMm: Int((thickness * 1000).rounded()))
+    }
+
+    private func median(_ values: [Float]) -> Float {
+        let sorted = values.sorted()
+        return sorted[sorted.count / 2]
     }
 
     private func confidence(for uncertaintyMm: Int) -> Confidence {
