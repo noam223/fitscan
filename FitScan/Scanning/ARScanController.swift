@@ -8,12 +8,12 @@ import ARKit
 import RealityKit
 #endif
 
-/// A surface hit for the Measure-style ruler (position + approximate normal).
+/// A surface hit for the LiDAR-first ruler (position + approximate normal).
 struct SurfaceHit: Equatable {
     var position: SIMD3<Float>
-    /// Unit normal pointing out of the surface (ARKit raycast Y axis when from a plane).
+    /// Unit normal pointing out of the surface (toward the camera when possible).
     var normal: SIMD3<Float>
-    /// True when ARKit locked a plane (not a bare mesh triangle).
+    /// True when a local mesh plane was fitted around the hit (not a bare triangle).
     var hasPlane: Bool
 
 #if canImport(ARKit)
@@ -70,7 +70,7 @@ final class ARScanController {
             return
         }
 
-        // Same AR kit as MeasureWithAR: H+V planes + LiDAR mesh when the device supports it.
+        // LiDAR mesh is the Ruler source of truth; H+V planes remain for wall-scan only.
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = [.horizontal, .vertical]
         config.environmentTexturing = .automatic
@@ -123,50 +123,49 @@ final class ARScanController {
         return CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
     }
 
-    /// Wall-scan mark: MeasureWithAR target order, vertical preferred, then any / mesh.
+    /// Wall-scan mark: ARKit vertical planes first, then any plane, then LiDAR mesh.
+    /// Unchanged for this pass — Ruler uses `raycastSurfaceHit` (mesh-only) instead.
     func raycastWorldPosition(at viewPoint: CGPoint?) -> SIMD3<Float>? {
-        if let hit = raycastHit(
+        if let hit = raycastPlaneHit(
             at: viewPoint,
-            targets: Self.measureRaycastTargets,
+            targets: [.existingPlaneGeometry, .existingPlaneInfinite, .estimatedPlane],
             alignments: [.vertical]
         ) {
             return hit.position
         }
-        if let hit = raycastHit(
+        if let hit = raycastPlaneHit(
             at: viewPoint,
-            targets: Self.measureRaycastTargets,
+            targets: [.existingPlaneGeometry, .existingPlaneInfinite, .estimatedPlane],
             alignments: [.any]
         ) {
             return hit.position
         }
-        return raycastMeshSurface(at: viewPoint)
+        return raycastMeshSurfaceHit(at: viewPoint)?.position
     }
 
-    /// Ruler / calibration hits — pure MeasureWithAR raycast chain.
+    /// Ruler / calibration hits — LiDAR mesh triangle, refined with a local mesh plane.
     func raycastSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? {
         raycastSurfaceHit(at: viewPoint)?.position
     }
 
-    /// Skip horizon ghosts from infinite/estimated planes (indoor rooms ≪ 8 m deep).
+    /// Indoor sanity: never trust hits farther than this from the camera (metres).
     static let maxHitDistanceMeters: Float = 8
+    /// Neighborhood radius for PCA plane fit around a mesh hit (metres).
+    static let localPlaneRadiusMeters: Float = 0.08
 
-    /// hunainiqbal/MeasureWithAR: geometry → infinite → estimated; first in-range hit wins.
-    private static let measureRaycastTargets: [ARRaycastQuery.Target] = [
-        .existingPlaneGeometry,
-        .existingPlaneInfinite,
-        .estimatedPlane,
-    ]
-
-    /// Includes surface normal (Y axis of the raycast result) for Measure-style reticle tilt.
+    /// LiDAR-first Ruler hit: mesh ray → local plane fit for normal + micro-stable position.
     func raycastSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? {
-        raycastHit(
-            at: viewPoint,
-            targets: Self.measureRaycastTargets,
-            alignments: [.any]
+        guard let raw = raycastMeshSurfaceHit(at: viewPoint) else { return nil }
+        let nearby = nearbyMeshVertices(around: raw.position, radius: Self.localPlaneRadiusMeters)
+        return RulerGeometry.refineMeshHit(
+            position: raw.position,
+            triangleNormal: raw.normal,
+            nearbyPoints: nearby,
+            camera: cameraWorldPosition
         )
     }
 
-    private func raycastHit(
+    private func raycastPlaneHit(
         at viewPoint: CGPoint?,
         targets: [ARRaycastQuery.Target],
         alignments: [ARRaycastQuery.TargetAlignment]
@@ -175,8 +174,6 @@ final class ARScanController {
         let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
         let camera = cameraWorldPosition
 
-        // MeasureWithAR: try each target in order; first hit that returns wins.
-        // We only skip results farther than `maxHitDistanceMeters` (indoor sanity).
         for target in targets {
             for alignment in alignments {
                 for result in arView.raycast(from: point, allowing: target, alignment: alignment) {
@@ -194,11 +191,7 @@ final class ARScanController {
         return nil
     }
 
-    /// Closest LiDAR mesh triangle along the camera ray (works before ARKit finishes plane detection).
-    private func raycastMeshSurface(at viewPoint: CGPoint?) -> SIMD3<Float>? {
-        raycastMeshSurfaceHit(at: viewPoint)?.position
-    }
-
+    /// Closest LiDAR mesh triangle along the camera ray.
     private func raycastMeshSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? {
         guard let arView, isRunning,
               let frame = arView.session.currentFrame,
@@ -247,7 +240,6 @@ final class ARScanController {
                     let n = simd_cross(b - a, c - a)
                     let len = simd_length(n)
                     if len > 1e-6 {
-                        // Face the camera so subsequent plane-snaps stay consistent.
                         var unit = n / len
                         if simd_dot(unit, -direction) < 0 { unit = -unit }
                         bestNormal = unit
@@ -257,6 +249,29 @@ final class ARScanController {
         }
         guard let bestPoint else { return nil }
         return SurfaceHit(position: bestPoint, normal: bestNormal, hasPlane: false)
+    }
+
+    /// World-space mesh vertices within `radius` of `center` (for local PCA plane fit).
+    private func nearbyMeshVertices(around center: SIMD3<Float>, radius: Float) -> [SIMD3<Float>] {
+        guard let frame = arView?.session.currentFrame else { return [] }
+        let radiusSq = radius * radius
+        var points: [SIMD3<Float>] = []
+        points.reserveCapacity(64)
+
+        for case let mesh as ARMeshAnchor in frame.anchors {
+            let source = mesh.geometry.vertices
+            let transform = mesh.transform
+            for index in 0..<source.count {
+                let local = Self.vertex(at: index, from: source)
+                let world4 = transform * SIMD4<Float>(local.x, local.y, local.z, 1)
+                let world = SIMD3<Float>(world4.x, world4.y, world4.z)
+                let delta = world - center
+                if simd_dot(delta, delta) <= radiusSq {
+                    points.append(world)
+                }
+            }
+        }
+        return points
     }
 
     /// Möller–Trumbore; returns distance along the ray or nil.

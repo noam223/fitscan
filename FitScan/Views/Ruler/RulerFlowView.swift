@@ -51,7 +51,7 @@ struct RulerFlowView: View {
         }
     }
 
-    /// Prefer live ARKit tracking copy (MeasureWithAR) over static step coaching.
+    /// Prefer live ARKit tracking copy over static step coaching.
     private var coachingText: String {
         if let hint = session.arController.trackingHint, !session.usesMockData {
             return hint

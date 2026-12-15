@@ -11,9 +11,8 @@ enum RulerPhase: Equatable {
     case failed(String)
 }
 
-/// Two-point ruler following hunainiqbal/MeasureWithAR only (no TBXark mix):
-/// raycast geometry → infinite → estimated, smooth cursor, place the previewed candidate,
-/// snap micro-drift onto the first-point plane within 12 cm.
+/// LiDAR-first two-point ruler: mesh ray hit + local plane fit, smooth cursor,
+/// place the previewed candidate, micro-snap onto the first-point local plane (~2 cm).
 @Observable
 @MainActor
 final class RulerSession {
@@ -29,7 +28,7 @@ final class RulerSession {
     let arController = ARScanController()
 
     private var mockSeed: Float = 0
-    /// Surface of point A — MeasureWithAR snaps later hits within 12 cm onto it.
+    /// Local mesh plane of point A — later hits within ~2 cm micro-snap onto it.
     @ObservationIgnored private var firstPlane: RulerGeometry.Plane?
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let world = RulerWorldRenderer()
@@ -41,23 +40,22 @@ final class RulerSession {
 
     /// Final distance once both points are placed.
     var distanceMm: Int? {
-        guard let meters = distanceMeters else { return nil }
-        return Int((meters * MeshGeometry.metersToMm).rounded())
+        guard let pointA, let pointB else { return nil }
+        return RulerGeometry.distanceMm(from: pointA, to: pointB)
     }
 
     /// Live tape length while placing the second point.
     var liveDistanceMm: Int? {
         if let distanceMm { return distanceMm }
         guard let pointA, let live = liveHit?.position else { return nil }
-        let meters = simd_distance(pointA, live)
-        return Int((meters * MeshGeometry.metersToMm).rounded())
+        return RulerGeometry.distanceMm(from: pointA, to: live)
     }
 
     var needsCameraAccess: Bool {
         !usesMockData && AVCaptureDevice.authorizationStatus(for: .video) == .denied
     }
 
-    /// MeasureWithAR gates placement on tracking + a live candidate under the reticle.
+    /// Placement needs normal tracking and a live mesh hit under the reticle.
     var canPlacePoint: Bool {
         if usesMockData { return phase == .measuring }
         return phase == .measuring
@@ -75,8 +73,8 @@ final class RulerSession {
         case .calibrating:
             return "ruler.calibrating"
         case .measuring:
-            if !usesMockData, !surfaceReady { return "ruler.find_surface" }
-            if !usesMockData, liveHit?.hasPlane != true { return "ruler.lock_plane" }
+            // Mesh must fill under the reticle — no ARKit-plane lock step.
+            if !usesMockData, !surfaceReady || liveHit == nil { return "ruler.find_surface" }
             if pointA == nil { return "ruler.mark_a" }
             if pointB == nil { return "ruler.mark_b" }
             return "ruler.measured"
@@ -151,7 +149,6 @@ final class RulerSession {
             return
         }
 
-        // MeasureWithAR: miss clears the smoothed pose so the next hit starts fresh.
         guard let raw = arController.raycastSurfaceHit(at: nil) else {
             liveHit = nil
             return
@@ -178,7 +175,7 @@ final class RulerSession {
         )
     }
 
-    /// Places the candidate the preview just showed (MeasureWithAR `placePoint`).
+    /// Places the candidate the preview just showed (no separate precision raycast).
     func placePoint(at viewPoint: CGPoint? = nil) {
         guard phase == .measuring else { return }
         if !usesMockData, !arController.isTrackingNormal {
@@ -193,7 +190,6 @@ final class RulerSession {
             let y = (viewPoint.map { Float($0.y) } ?? 200) / 800
             hit = SurfaceHit(position: SIMD3(x, 1.2 - y, -2.0), normal: SIMD3(0, 0, 1), hasPlane: true)
         } else if let viewPoint {
-            // Explicit tap location: re-raycast there, then same snap as the live cursor.
             guard var raw = arController.raycastSurfaceHit(at: viewPoint) else {
                 missedHit = true
                 return
@@ -206,7 +202,6 @@ final class RulerSession {
             }
             hit = raw
         } else {
-            // + button: consume the live candidate so placement matches the preview.
             hit = liveHit
         }
 

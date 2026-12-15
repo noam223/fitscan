@@ -6,7 +6,7 @@ import ARKit
 import RealityKit
 import UIKit
 
-/// World-space MeasureWithAR visuals: cylinder tape + sphere markers + surface ring.
+/// World-space Ruler visuals: cylinder tape + sphere markers + surface ring.
 /// Drawing in RealityKit (not a 2D screen overlay) keeps the line locked to the points.
 @MainActor
 final class RulerWorldRenderer {
@@ -78,7 +78,7 @@ final class RulerWorldRenderer {
             previewLineEntity?.isEnabled = false
         }
 
-        // Surface ring sits on the live hit so placement matches the preview (MeasureWithAR).
+        // Surface ring sits on the live hit so placement matches the preview.
         if let live, pointB == nil {
             ensureCursor(parent: root)
             cursorEntity?.isEnabled = true
@@ -110,7 +110,7 @@ final class RulerWorldRenderer {
 
     private func ensureLine(_ entity: inout ModelEntity?, parent: AnchorEntity, color: UIColor) {
         guard entity == nil else { return }
-        // Box (not generateCylinder) keeps iOS 17 deployment; scaled along Y like MeasureWithAR.
+        // Box (not generateCylinder) keeps iOS 17 deployment; scaled along Y as a thin tape.
         let diameter = Self.lineRadius * 2
         let mesh = MeshResource.generateBox(size: SIMD3(diameter, 1, diameter), cornerRadius: Self.lineRadius)
         let line = ModelEntity(mesh: mesh, materials: [UnlitMaterial(color: color)])

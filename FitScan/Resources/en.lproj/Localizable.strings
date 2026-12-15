@@ -41,7 +41,7 @@
 "ruler.coaching" = "Move your iPhone to start";
 "ruler.mock.coaching" = "Demo mode — tap + twice to practice";
 "ruler.calibrating" = "Starting camera…";
-"ruler.find_surface" = "Continue moving your iPhone";
+"ruler.find_surface" = "Move slowly until the mesh locks on a surface";
 "ruler.lock_plane" = "Hold still until the surface locks";
 "ruler.start" = "Start ruler";
 "ruler.mock.start" = "Start demo ruler";
