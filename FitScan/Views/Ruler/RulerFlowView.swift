@@ -51,9 +51,11 @@ struct RulerFlowView: View {
         }
     }
 
-    /// Prefer live ARKit tracking copy over static step coaching.
+    /// Motion / initializing hints override the step text. A white wall's
+    /// "not enough features" hint does not, once a depth hit is live.
     private var coachingText: String {
-        if let hint = session.arController.trackingHint, !session.usesMockData {
+        if let hint = session.arController.trackingHint, !session.usesMockData,
+           session.arController.rulerPlacementBlocked || !session.liveHitIsFresh {
             return hint
         }
         return String(localized: String.LocalizationValue(session.coachingKey))

@@ -41,6 +41,9 @@ final class ARScanController {
     private(set) var isRunning = false
     private(set) var triangleCount = 0
     private(set) var isTrackingNormal = false
+    /// Motion or no tracking yet. A white wall's "not enough features" does not set this —
+    /// LiDAR depth is still valid there, so the ruler may place points.
+    private(set) var rulerPlacementBlocked = true
     private(set) var trackingHint: String?
 
     /// Estimator input only. This proxy does not measure the fraction of the wall scanned.
@@ -102,6 +105,7 @@ final class ARScanController {
         isRunning = false
         triangleCount = 0
         isTrackingNormal = false
+        rulerPlacementBlocked = true
         trackingHint = nil
     }
 
@@ -225,7 +229,9 @@ final class ARScanController {
         return ray.origin + direction * distance
     }
 
-    /// Median depth (metres) of medium/high-confidence pixels in a 5×5 patch.
+    /// Median depth (metres) under the reticle. Prefers a tight medium/high-confidence patch.
+    /// White walls often report only low confidence, so those samples are used when the
+    /// confident patch is too thin — otherwise the ruler refuses to start.
     private static func medianDepth(_ data: ARDepthData, at normalized: CGPoint) -> Float? {
         let depthMap = data.depthMap
         CVPixelBufferLockBaseAddress(depthMap, .readOnly)
@@ -240,13 +246,15 @@ final class ARScanController {
         defer { if let confidenceMap { CVPixelBufferUnlockBaseAddress(confidenceMap, .readOnly) } }
         let confidenceBase = confidenceMap.flatMap { CVPixelBufferGetBaseAddress($0) }
         let confidenceRowBytes = confidenceMap.map { CVPixelBufferGetBytesPerRow($0) } ?? 0
-        let minConfidence = UInt8(ARConfidenceLevel.medium.rawValue)
+        let medium = UInt8(ARConfidenceLevel.medium.rawValue)
 
         let cx = min(width - 1, max(0, Int(normalized.x * CGFloat(width))))
         let cy = min(height - 1, max(0, Int(normalized.y * CGFloat(height))))
-        let radius = 2
-        var samples: [Float] = []
-        samples.reserveCapacity(25)
+        let radius = 4
+        var confident: [Float] = []
+        var any: [Float] = []
+        confident.reserveCapacity(25)
+        any.reserveCapacity(81)
 
         for y in max(0, cy - radius)...min(height - 1, cy + radius) {
             let depthRow = depthBase.advanced(by: y * depthRowBytes).assumingMemoryBound(to: Float32.self)
@@ -254,14 +262,24 @@ final class ARScanController {
                 .advanced(by: y * confidenceRowBytes)
                 .assumingMemoryBound(to: UInt8.self)
             for x in max(0, cx - radius)...min(width - 1, cx + radius) {
-                if let confidenceRow, confidenceRow[x] < minConfidence { continue }
                 let value = depthRow[x]
-                if value.isFinite, value > 0.05 { samples.append(value) }
+                guard value.isFinite, value > 0.05 else { continue }
+                any.append(value)
+                let confidence = confidenceRow?[x] ?? medium
+                let nearCenter = abs(x - cx) <= 2 && abs(y - cy) <= 2
+                if nearCenter, confidence >= medium {
+                    confident.append(value)
+                }
             }
         }
-        guard samples.count >= 5 else { return nil }
-        samples.sort()
-        return samples[samples.count / 2]
+        if confident.count >= 5 { return Self.median(confident) }
+        guard any.count >= 5 else { return nil }
+        return Self.median(any)
+    }
+
+    private static func median(_ samples: [Float]) -> Float {
+        let sorted = samples.sorted()
+        return sorted[sorted.count / 2]
     }
 
     private func raycastPlaneHit(
@@ -415,12 +433,17 @@ final class ARScanController {
         switch frame.camera.trackingState {
         case .normal:
             trackingHint = nil
+            rulerPlacementBlocked = false
         case .limited(.excessiveMotion):
             trackingHint = String(localized: "scan.tracking.motion")
+            rulerPlacementBlocked = true
         case .limited(.insufficientFeatures):
+            // Blank white walls starve the camera of features. Depth is still usable.
             trackingHint = String(localized: "scan.tracking.features")
+            rulerPlacementBlocked = false
         default:
             trackingHint = String(localized: "scan.tracking.initializing")
+            rulerPlacementBlocked = true
         }
         isTrackingNormal = trackingHint == nil
 

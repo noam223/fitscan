@@ -60,12 +60,13 @@ final class RulerSession {
         !usesMockData && AVCaptureDevice.authorizationStatus(for: .video) == .denied
     }
 
-    /// Placement needs normal tracking and a live mesh hit under the reticle.
+    /// A fresh depth hit is enough. White walls often lack visual features; only motion
+    /// or missing tracking blocks placement.
     var canPlacePoint: Bool {
         if usesMockData { return phase == .measuring }
         return phase == .measuring
             && arController.isRunning
-            && arController.isTrackingNormal
+            && !arController.rulerPlacementBlocked
             && liveHit != nil
             && liveHitIsFresh
     }
@@ -191,7 +192,7 @@ final class RulerSession {
     /// Places the candidate the preview just showed (no separate precision raycast).
     func placePoint(at viewPoint: CGPoint? = nil) {
         guard phase == .measuring else { return }
-        if !usesMockData, !arController.isTrackingNormal {
+        if !usesMockData, arController.rulerPlacementBlocked {
             missedHit = true
             return
         }
