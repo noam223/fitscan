@@ -11,9 +11,9 @@ enum RulerPhase: Equatable {
     case failed(String)
 }
 
-/// Measure-app style two-point ruler: aim center dot, tap +, live tape between points.
-/// Accuracy pipeline combines MeasureWithAR (smooth + plane snap + tracking gate + 3D tape)
-/// and TBXark/Ruler (place the same candidate the preview showed).
+/// Two-point ruler following hunainiqbal/MeasureWithAR only (no TBXark mix):
+/// raycast geometry → infinite → estimated, smooth cursor, place the previewed candidate,
+/// snap micro-drift onto the first-point plane within 12 cm.
 @Observable
 @MainActor
 final class RulerSession {
@@ -29,21 +29,14 @@ final class RulerSession {
     let arController = ARScanController()
 
     private var mockSeed: Float = 0
-    /// Plane locked by the first point — second point snaps onto it near edges/corners.
+    /// Surface of point A — MeasureWithAR snaps later hits within 12 cm onto it.
     @ObservationIgnored private var firstPlane: RulerGeometry.Plane?
-    /// Recent *raw* raycast positions (TBXark FocusSquare-style) for median lock on +.
-    @ObservationIgnored private var rawSamples: [SurfaceHit] = []
-    private static let rawSampleLimit = 10
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let world = RulerWorldRenderer()
 
-    /// Hard ceiling for a single tape indoors (~room diagonal). Anything above is a bad hit.
-    static let maxTapeMeters: Float = 12
-
     var distanceMeters: Float? {
         guard let pointA, let pointB else { return nil }
-        let meters = simd_distance(pointA, pointB)
-        return meters <= Self.maxTapeMeters ? meters : nil
+        return simd_distance(pointA, pointB)
     }
 
     /// Final distance once both points are placed.
@@ -52,12 +45,11 @@ final class RulerSession {
         return Int((meters * MeshGeometry.metersToMm).rounded())
     }
 
-    /// Live tape length while placing the second point (Measure-style).
+    /// Live tape length while placing the second point.
     var liveDistanceMm: Int? {
         if let distanceMm { return distanceMm }
         guard let pointA, let live = liveHit?.position else { return nil }
         let meters = simd_distance(pointA, live)
-        guard meters <= Self.maxTapeMeters else { return nil }
         return Int((meters * MeshGeometry.metersToMm).rounded())
     }
 
@@ -65,7 +57,7 @@ final class RulerSession {
         !usesMockData && AVCaptureDevice.authorizationStatus(for: .video) == .denied
     }
 
-    /// Placement is only trustworthy while tracking is normal and a surface is locked.
+    /// MeasureWithAR gates placement on tracking + a live candidate under the reticle.
     var canPlacePoint: Bool {
         if usesMockData { return phase == .measuring }
         return phase == .measuring
@@ -84,7 +76,6 @@ final class RulerSession {
             return "ruler.calibrating"
         case .measuring:
             if !usesMockData, !surfaceReady { return "ruler.find_surface" }
-            // Prefer a locked ARKit plane before placing — closes ~cm gaps vs Measure.
             if !usesMockData, liveHit?.hasPlane != true { return "ruler.lock_plane" }
             if pointA == nil { return "ruler.mark_a" }
             if pointB == nil { return "ruler.mark_b" }
@@ -160,63 +151,22 @@ final class RulerSession {
             return
         }
 
+        // MeasureWithAR: miss clears the smoothed pose so the next hit starts fresh.
         guard let raw = arController.raycastSurfaceHit(at: nil) else {
             liveHit = nil
-            rawSamples.removeAll(keepingCapacity: true)
             return
         }
 
-        rawSamples.append(raw)
-        if rawSamples.count > Self.rawSampleLimit {
-            rawSamples.removeFirst(rawSamples.count - Self.rawSampleLimit)
+        var candidate = raw
+        if let plane = firstPlane, pointA != nil, pointB == nil {
+            let snapped = RulerGeometry.snapToPlane(raw.position, plane: plane)
+            if snapped != raw.position {
+                candidate = SurfaceHit(position: snapped, normal: plane.normal, hasPlane: raw.hasPlane)
+            }
         }
 
-        // Same-surface only: never pull a parallel/side wall hit back onto point A's plane
-        // (that collapsed wall-to-wall tapes when the ray grazed another face).
-        var candidate = sameSurfaceCandidate(from: raw) ?? raw
-        if let camera = arController.cameraWorldPosition,
-           simd_distance(candidate.position, camera) > ARScanController.maxHitDistanceMeters {
-            liveHit = nil
-            return
-        }
-        // Don't drag a live tape past the indoor ceiling — clears the 70 m label.
-        if let pointA, simd_distance(pointA, candidate.position) > Self.maxTapeMeters {
-            liveHit = nil
-            return
-        }
-
-        // Preview stays smoothed; placement uses `precisionPlacementHit` (not this).
         liveHit = RulerGeometry.smooth(previous: liveHit, next: candidate)
         surfaceReady = true
-    }
-
-    private func sameSurfaceCandidate(from hit: SurfaceHit) -> SurfaceHit? {
-        guard pointA != nil, pointB == nil, let plane = firstPlane else { return nil }
-        guard let snapped = RulerGeometry.snapToPlaneIfSameSurface(
-            hit.position,
-            hitNormal: hit.normal,
-            plane: plane
-        ) else { return nil }
-        return SurfaceHit(position: snapped, normal: plane.normal, hasPlane: hit.hasPlane)
-    }
-
-    /// Locked placement for +: plane-first raycast, else stable median of recent raw hits.
-    /// Never places the smoothed preview pose — that lag was a common ~cm bias vs Measure.
-    private func precisionPlacementHit(at viewPoint: CGPoint?) -> SurfaceHit? {
-        if let precise = arController.raycastPrecisionHit(at: viewPoint) {
-            return sameSurfaceCandidate(from: precise) ?? precise
-        }
-
-        let positions = rawSamples.map(\.position)
-        if RulerGeometry.samplesAreStable(positions),
-           let median = RulerGeometry.medianPosition(positions) {
-            let normal = RulerGeometry.averageNormal(rawSamples.map(\.normal))
-            let hasPlane = rawSamples.contains(where: \.hasPlane)
-            let hit = SurfaceHit(position: median, normal: normal, hasPlane: hasPlane)
-            return sameSurfaceCandidate(from: hit) ?? hit
-        }
-
-        return liveHit
     }
 
     private func syncWorldOverlay() {
@@ -228,7 +178,7 @@ final class RulerSession {
         )
     }
 
-    /// Places a point at the current center reticle (Measure + button).
+    /// Places the candidate the preview just showed (MeasureWithAR `placePoint`).
     func placePoint(at viewPoint: CGPoint? = nil) {
         guard phase == .measuring else { return }
         if !usesMockData, !arController.isTrackingNormal {
@@ -242,17 +192,25 @@ final class RulerSession {
             let x = (viewPoint.map { Float($0.x) } ?? mockSeed * 180) / 500
             let y = (viewPoint.map { Float($0.y) } ?? 200) / 800
             hit = SurfaceHit(position: SIMD3(x, 1.2 - y, -2.0), normal: SIMD3(0, 0, 1), hasPlane: true)
+        } else if let viewPoint {
+            // Explicit tap location: re-raycast there, then same snap as the live cursor.
+            guard var raw = arController.raycastSurfaceHit(at: viewPoint) else {
+                missedHit = true
+                return
+            }
+            if let plane = firstPlane, pointA != nil, pointB == nil {
+                let snapped = RulerGeometry.snapToPlane(raw.position, plane: plane)
+                if snapped != raw.position {
+                    raw = SurfaceHit(position: snapped, normal: plane.normal, hasPlane: raw.hasPlane)
+                }
+            }
+            hit = raw
         } else {
-            hit = precisionPlacementHit(at: viewPoint)
+            // + button: consume the live candidate so placement matches the preview.
+            hit = liveHit
         }
 
         guard let hit else {
-            missedHit = true
-            return
-        }
-        // Reject camera-distant ghosts before they become a 70 m “measurement”.
-        if let camera = arController.cameraWorldPosition,
-           simd_distance(hit.position, camera) > ARScanController.maxHitDistanceMeters {
             missedHit = true
             return
         }
@@ -263,29 +221,10 @@ final class RulerSession {
             pointA = hit.position
             pointB = nil
             firstPlane = RulerGeometry.Plane(position: hit.position, normal: hit.normal)
-            rawSamples.removeAll(keepingCapacity: true)
         } else {
-            // Keep opposite walls intact. Only micro-refine when B is on the same surface as A.
-            let candidate: SIMD3<Float>
-            if let plane = firstPlane,
-               RulerGeometry.isSameSurface(hitNormal: hit.normal, plane: plane),
-               let snapped = RulerGeometry.snapToPlaneIfSameSurface(
-                hit.position, hitNormal: hit.normal, plane: plane
-               ) {
-                candidate = snapped
-            } else {
-                candidate = hit.position
-            }
-            // Same failure mode as 71,375 mm: A locked, B landed on a far plane extension.
-            if simd_distance(pointA!, candidate) > Self.maxTapeMeters {
-                missedHit = true
-                return
-            }
-            pointB = candidate
-            rawSamples.removeAll(keepingCapacity: true)
+            pointB = hit.position
         }
 
-        // Snap the live preview to the locked point so the 3D tape doesn't jump after +.
         liveHit = hit
         syncWorldOverlay()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -325,7 +264,6 @@ final class RulerSession {
         surfaceReady = usesMockData
         mockSeed = 0
         firstPlane = nil
-        rawSamples.removeAll(keepingCapacity: true)
     }
 
     private func fail(_ message: String) {

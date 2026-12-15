@@ -6,7 +6,7 @@ import ARKit
 import RealityKit
 import UIKit
 
-/// World-space Measure/MeasureWithAR visuals: cylinder tape + sphere markers + surface ring.
+/// World-space MeasureWithAR visuals: cylinder tape + sphere markers + surface ring.
 /// Drawing in RealityKit (not a 2D screen overlay) keeps the line locked to the points.
 @MainActor
 final class RulerWorldRenderer {
