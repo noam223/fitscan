@@ -76,9 +76,7 @@ struct ScanGuide: View {
             if demo { return String(localized: "scan.mock.edge") }
             if let hint = session.arController.trackingHint { return hint }
             if session.missedEdge { return String(localized: "scan.tap_miss") }
-            return session.edgeStep == .needLeft
-                ? String(localized: "scan.mark_left")
-                : String(localized: "scan.mark_right")
+            return String(localized: String.LocalizationValue(session.edgeStep.instructionKey))
         default:
             return String(localized: "scan.sample_profile")
         }
@@ -165,25 +163,31 @@ struct ScanGuide: View {
     }
 
     private var edgeControls: some View {
-        let left = session.edgeStep == .needLeft
-        return HStack(spacing: Field.gap) {
-            if !left {
-                Button {
-                    session.resetEdges()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .frame(width: 52, height: 52)
-                        .background(Field.graphite, in: RoundedRectangle(cornerRadius: 14))
+        let step = session.edgeStep
+        return VStack(alignment: .leading, spacing: Field.gap) {
+            Text(String(format: String(localized: "scan.corner.progress"), locale: .current,
+                        step.rawValue + 1, EdgeMarkStep.allCases.count))
+                .font(Field.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            HStack(spacing: Field.gap) {
+                if step != .bottomLeft {
+                    Button {
+                        session.undoLastCorner()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .frame(width: 52, height: 52)
+                            .background(Field.graphite, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("scan.undo_edge")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("scan.undo_edge")
+                Button {
+                    session.markEdge()
+                } label: {
+                    Text(LocalizedStringKey(step.localizationKey))
+                }
+                .disabled(!session.usesMockData && !session.arController.isTrackingNormal)
             }
-            Button {
-                session.markEdge()
-            } label: {
-                Text(left ? String(localized: "scan.edge.left") : String(localized: "scan.edge.right"))
-            }
-            .disabled(!session.usesMockData && !session.arController.isTrackingNormal)
         }
     }
 }

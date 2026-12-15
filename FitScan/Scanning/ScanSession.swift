@@ -13,9 +13,45 @@ enum ScanPhase: Equatable {
     case failed(String)
 }
 
-enum EdgeMarkStep: Equatable {
-    case needLeft
-    case needRight
+/// Four wall corners, clockwise from bottom-left — improves width/height vs mid-height edges alone.
+enum EdgeMarkStep: Int, CaseIterable, Equatable {
+    case bottomLeft
+    case bottomRight
+    case topRight
+    case topLeft
+
+    var next: EdgeMarkStep? {
+        EdgeMarkStep(rawValue: rawValue + 1)
+    }
+
+    var previous: EdgeMarkStep? {
+        EdgeMarkStep(rawValue: rawValue - 1)
+    }
+
+    var localizationKey: String {
+        switch self {
+        case .bottomLeft: "scan.corner.bottom_left"
+        case .bottomRight: "scan.corner.bottom_right"
+        case .topRight: "scan.corner.top_right"
+        case .topLeft: "scan.corner.top_left"
+        }
+    }
+
+    var instructionKey: String {
+        switch self {
+        case .bottomLeft: "scan.mark_bottom_left"
+        case .bottomRight: "scan.mark_bottom_right"
+        case .topRight: "scan.mark_top_right"
+        case .topLeft: "scan.mark_top_left"
+        }
+    }
+}
+
+struct WallCornerHits: Equatable {
+    var bottomLeft: SIMD3<Float>
+    var bottomRight: SIMD3<Float>
+    var topRight: SIMD3<Float>
+    var topLeft: SIMD3<Float>
 }
 
 /// Coordinates a wall scan. On Simulator / devices without LiDAR, produces mock results.
@@ -23,16 +59,20 @@ enum EdgeMarkStep: Equatable {
 @MainActor
 final class ScanSession {
     private(set) var phase: ScanPhase = .idle
-    private(set) var edgeStep: EdgeMarkStep = .needLeft
+    private(set) var edgeStep: EdgeMarkStep = .bottomLeft
     private(set) var missedEdge = false
+    /// Corners marked so far (for mock overlay + undo).
+    private(set) var markedCornerCount = 0
     var mockScenario: MockScanScenario = .nicheWithSkirting
 
     let usesMockData = !DeviceInfo.supportsLiDAR
     let arController = ARScanController()
 
     private let estimator = DimensionEstimator()
-    private var leftHit: SIMD3<Float>?
-    private var rightHit: SIMD3<Float>?
+    private var bottomLeftHit: SIMD3<Float>?
+    private var bottomRightHit: SIMD3<Float>?
+    private var topRightHit: SIMD3<Float>?
+    private var topLeftHit: SIMD3<Float>?
     private var startedAt: Date?
     @ObservationIgnored private var work: Task<Void, Never>?
 
@@ -108,19 +148,46 @@ final class ScanSession {
         }
         missedEdge = false
         switch edgeStep {
-        case .needLeft:
-            leftHit = hit
-            edgeStep = .needRight
-        case .needRight:
-            rightHit = hit
+        case .bottomLeft: bottomLeftHit = hit
+        case .bottomRight: bottomRightHit = hit
+        case .topRight: topRightHit = hit
+        case .topLeft: topLeftHit = hit
+        }
+        markedCornerCount = edgeStep.rawValue + 1
+        if let next = edgeStep.next {
+            edgeStep = next
+        } else {
             sampleProfile()
         }
     }
 
+    func undoLastCorner() {
+        guard phase == .markEdges, let previous = edgeStep.previous else {
+            resetEdges()
+            return
+        }
+        switch edgeStep {
+        case .bottomLeft:
+            break
+        case .bottomRight:
+            bottomLeftHit = nil
+        case .topRight:
+            bottomRightHit = nil
+        case .topLeft:
+            topRightHit = nil
+        }
+        edgeStep = previous
+        markedCornerCount = previous.rawValue
+        missedEdge = false
+    }
+
     func resetEdges() {
-        leftHit = nil
-        rightHit = nil
-        edgeStep = .needLeft
+        bottomLeftHit = nil
+        bottomRightHit = nil
+        topRightHit = nil
+        topLeftHit = nil
+        edgeStep = .bottomLeft
+        markedCornerCount = 0
         missedEdge = false
     }
 
@@ -146,17 +213,18 @@ final class ScanSession {
             return
         }
 
-        guard let left = leftHit, let right = rightHit else {
+        guard let corners = completedCorners else {
             fail(String(localized: "scan.error.missing_edges"))
             return
         }
 
         arController.refreshMeshStats()
         let mesh = arController.collectMeshVertices()
+        let left = (corners.bottomLeft + corners.topLeft) / 2
+        let right = (corners.bottomRight + corners.topRight) / 2
         let input = WallEstimateInput(
             vertices: mesh.vertices,
-            left: left,
-            right: right,
+            corners: corners,
             triangleCount: mesh.triangleCount,
             coverageScore: arController.coverageScore,
             trackingNormal: arController.isTrackingNormal,
@@ -219,5 +287,14 @@ final class ScanSession {
         let heightMm = Int((max(heightM, 0.04) * 1000).rounded())
         let thicknessMm = Int((thicknessM * 1000).rounded())
         return .leftInPlace(heightMm: min(120, max(40, heightMm)), thicknessMm: thicknessMm)
+    }
+
+    private var completedCorners: WallCornerHits? {
+        guard let bl = bottomLeftHit,
+              let br = bottomRightHit,
+              let tr = topRightHit,
+              let tl = topLeftHit
+        else { return nil }
+        return WallCornerHits(bottomLeft: bl, bottomRight: br, topRight: tr, topLeft: tl)
     }
 }

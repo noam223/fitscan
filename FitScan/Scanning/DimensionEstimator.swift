@@ -21,13 +21,15 @@ enum MeasurementFailure: Error, Equatable {
 
 struct WallEstimateInput {
     var vertices: [SIMD3<Float>]
-    var left: SIMD3<Float>
-    var right: SIMD3<Float>
+    var corners: WallCornerHits
     var triangleCount: Int
     var coverageScore: Double
     var trackingNormal: Bool
     var durationSeconds: Double
     var skirting: SkirtingInfo
+
+    var left: SIMD3<Float> { (corners.bottomLeft + corners.topLeft) / 2 }
+    var right: SIMD3<Float> { (corners.bottomRight + corners.topRight) / 2 }
 }
 
 /// Turns mesh / raycast observations into DimensionMm with honest ±.
@@ -66,35 +68,56 @@ struct DimensionEstimator {
         guard input.vertices.count >= 80 else { return .failure(.insufficientMesh) }
         guard input.triangleCount >= 400 else { return .failure(.insufficientMesh) }
 
-        let span = simd_distance(input.left, input.right)
-        guard span >= 0.05 else { return .failure(.edgesTooClose) }
+        let c = input.corners
+        let bottomSpan = simd_distance(c.bottomLeft, c.bottomRight)
+        let topSpan = simd_distance(c.topLeft, c.topRight)
+        guard bottomSpan >= 0.05, topSpan >= 0.05 else { return .failure(.edgesTooClose) }
 
         let mid = (input.left + input.right) / 2
-        let fitRadius = max(0.5, span * 1.15)
-        let fitPoints = input.vertices.filter { simd_distance($0, mid) <= fitRadius }
-        guard let fitted = MeshGeometry.fitPlane(points: fitPoints.count >= 40 ? fitPoints : input.vertices) else {
+        let fitRadius = max(0.5, max(bottomSpan, topSpan) * 1.15)
+        let fitSeeds = [c.bottomLeft, c.bottomRight, c.topLeft, c.topRight]
+        var fitPoints = input.vertices.filter { simd_distance($0, mid) <= fitRadius }
+        fitPoints.append(contentsOf: fitSeeds)
+        guard let fitted = MeshGeometry.fitPlane(points: fitPoints.count >= 40 ? fitPoints : input.vertices + fitSeeds) else {
             return .failure(.planeFitFailed)
         }
 
+        // Gravity-aligned frame from bottom edge; top corners refine height + taper checks.
         guard let frame = MeshGeometry.makeWallFrame(
-            left: input.left,
-            right: input.right,
+            left: c.bottomLeft,
+            right: c.bottomRight,
             plane: fitted.plane
         ) else {
             return .failure(.edgesTooClose)
         }
 
         let strip = MeshGeometry.filterWallStrip(vertices: input.vertices, frame: frame)
-        guard let extent = MeshGeometry.heightExtentMeters(strip: strip, frame: frame) else {
-            return .failure(.insufficientMesh)
+        let meshExtent = MeshGeometry.heightExtentMeters(strip: strip, frame: frame)
+
+        let bl = MeshGeometry.toLocal(fitted.plane.project(c.bottomLeft), frame: frame)
+        let br = MeshGeometry.toLocal(fitted.plane.project(c.bottomRight), frame: frame)
+        let tl = MeshGeometry.toLocal(fitted.plane.project(c.topLeft), frame: frame)
+        let tr = MeshGeometry.toLocal(fitted.plane.project(c.topRight), frame: frame)
+
+        let widthBottom = abs(br.x - bl.x)
+        let widthTop = abs(tr.x - tl.x)
+        let heightLeft = abs(tl.y - bl.y)
+        let heightRight = abs(tr.y - br.y)
+        guard widthBottom >= 0.05, widthTop >= 0.05, heightLeft >= 0.3, heightRight >= 0.3 else {
+            return .failure(.edgesTooClose)
         }
+
+        let widthMeters = (widthBottom + widthTop) / 2
+        let heightMeters = (heightLeft + heightRight) / 2
+        let heightMin = min(bl.y, br.y, tl.y, tr.y)
+        let heightMax = max(bl.y, br.y, tl.y, tr.y)
 
         guard let analysis = profiler.analyzeWall(
             vertices: input.vertices,
             frame: frame,
             planeRmsMeters: fitted.rmsMeters,
-            heightMinMeters: extent.minY,
-            heightMaxMeters: extent.maxY
+            heightMinMeters: meshExtent?.minY ?? heightMin,
+            heightMaxMeters: meshExtent?.maxY ?? heightMax
         ) else {
             return .failure(.poorCoverage)
         }
@@ -103,17 +126,24 @@ struct DimensionEstimator {
             return .failure(.poorCoverage)
         }
 
-        let widthMm = Int((frame.widthMeters * MeshGeometry.metersToMm).rounded())
-        let heightMm = Int(((extent.maxY - extent.minY) * MeshGeometry.metersToMm).rounded())
+        let widthMm = Int((widthMeters * MeshGeometry.metersToMm).rounded())
+        let heightMm = Int((heightMeters * MeshGeometry.metersToMm).rounded())
 
-        let uncertainty = profiler.uncertaintyMm(
+        var uncertainty = profiler.uncertaintyMm(
             planeRmsMm: analysis.residualRmsMm,
             coverageRatio: min(analysis.coverageRatio, max(input.coverageScore, 0.01)),
             trackingNormal: input.trackingNormal,
             triangleCount: input.triangleCount
         )
+        // Four corners: reward consistency between top/bottom and left/right bands.
+        let widthSpreadMm = Double(abs(widthBottom - widthTop) * MeshGeometry.metersToMm)
+        let heightSpreadMm = Double(abs(heightLeft - heightRight) * MeshGeometry.metersToMm)
+        if widthSpreadMm < 8 && heightSpreadMm < 12 {
+            uncertainty = max(3, uncertainty - 1)
+        } else if widthSpreadMm > 25 || heightSpreadMm > 30 {
+            uncertainty += 2
+        }
         let conf = confidence(for: uncertainty)
-
         let heightUncertainty = uncertainty + 1
 
         let result = ScanResult(

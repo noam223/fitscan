@@ -28,6 +28,7 @@ struct ScanViewfinder: View {
                 WallDrawing(
                     scenario: session.usesMockData ? session.mockScenario : .fullWallStraight,
                     marking: session.phase == .markEdges ? session.edgeStep : nil,
+                    markedCount: session.markedCornerCount,
                     showMesh: session.phase != .idle && session.phase != .coaching
                 )
                 .background(Field.graphite)
@@ -92,6 +93,7 @@ private struct ViewfinderCorners: Shape {
 private struct WallDrawing: View {
     let scenario: MockScanScenario
     let marking: EdgeMarkStep?
+    let markedCount: Int
     let showMesh: Bool
 
     var body: some View {
@@ -136,6 +138,15 @@ private struct WallDrawing: View {
                         y: wall.minY + y * wall.height + bow * sin(x * .pi))
             }
 
+            func cornerPoint(_ step: EdgeMarkStep) -> CGPoint {
+                switch step {
+                case .bottomLeft: point(0, 1)
+                case .bottomRight: point(1, 1)
+                case .topRight: point(1, 0)
+                case .topLeft: point(0, 0)
+                }
+            }
+
             var face = Path()
             for i in 0...16 {
                 let x = CGFloat(i) / 16
@@ -166,13 +177,22 @@ private struct WallDrawing: View {
                 context.stroke(skirting, with: .color(.white.opacity(0.8)), lineWidth: 2)
             }
 
+            // Already-confirmed corners.
+            for step in EdgeMarkStep.allCases where step.rawValue < markedCount {
+                let p = cornerPoint(step)
+                let done = CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14)
+                context.fill(Path(ellipseIn: done), with: .color(Field.mint))
+            }
+
             if let marking {
-                let edge = marking == .needLeft ? wall.minX : wall.maxX
+                let p = cornerPoint(marking)
                 var guide = Path()
-                guide.move(to: CGPoint(x: edge, y: wall.minY))
-                guide.addLine(to: CGPoint(x: edge, y: wall.maxY))
-                context.stroke(guide, with: .color(Field.mint), lineWidth: 4)
-                let marker = CGRect(x: edge - 10, y: wall.midY - 10, width: 20, height: 20)
+                guide.move(to: CGPoint(x: p.x, y: wall.minY))
+                guide.addLine(to: CGPoint(x: p.x, y: wall.maxY))
+                guide.move(to: CGPoint(x: wall.minX, y: p.y))
+                guide.addLine(to: CGPoint(x: wall.maxX, y: p.y))
+                context.stroke(guide, with: .color(Field.mint.opacity(0.55)), lineWidth: 1.5)
+                let marker = CGRect(x: p.x - 11, y: p.y - 11, width: 22, height: 22)
                 context.fill(Path(ellipseIn: marker), with: .color(Field.graphite))
                 context.stroke(Path(ellipseIn: marker), with: .color(Field.mint), lineWidth: 3)
             }

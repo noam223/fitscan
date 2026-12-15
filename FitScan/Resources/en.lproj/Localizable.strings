@@ -190,10 +190,19 @@
 "scan.mark_edges" = "Continue to edges";
 "scan.mark_left" = "Center the crosshair on the left edge.";
 "scan.mark_right" = "Aim at the right edge at the same height.";
+"scan.mark_bottom_left" = "Aim the crosshair at the bottom-left corner of the wall.";
+"scan.mark_bottom_right" = "Aim at the bottom-right corner.";
+"scan.mark_top_right" = "Aim at the top-right corner.";
+"scan.mark_top_left" = "Aim at the top-left corner.";
+"scan.corner.bottom_left" = "Mark bottom-left";
+"scan.corner.bottom_right" = "Mark bottom-right";
+"scan.corner.top_right" = "Mark top-right";
+"scan.corner.top_left" = "Mark top-left";
+"scan.corner.progress" = "Corner %d of %d";
 "scan.edge.left" = "Mark left edge";
 "scan.edge.right" = "Mark right edge";
-"scan.undo_edge" = "Undo left edge";
-"scan.tap_miss" = "No wall detected. Try the same edge from closer up.";
+"scan.undo_edge" = "Undo last corner";
+"scan.tap_miss" = "No wall detected. Try the same corner from closer up.";
 "scan.sample_profile" = "Calculating dimensions and wall profile…";
 "scan.done" = "Scan complete";
 "scan.save" = "Save measurements";
@@ -204,7 +213,7 @@
 "scan.mock.choose" = "LiDAR unavailable. Choose a sample wall.";
 "scan.mock.start" = "Start demo";
 "scan.mock.capturing" = "Simulating a wall scan…";
-"scan.mock.edge" = "Confirm the highlighted edge.";
+"scan.mock.edge" = "Confirm the highlighted corner.";
 "scan.mock.scenario" = "Sample wall";
 "scan.mock.scenario.nicheWithSkirting" = "Niche with skirting";
 "scan.mock.scenario.fullWallStraight" = "Straight wall";
@@ -218,10 +227,10 @@
 "scan.error.interrupted" = "The camera was interrupted. Start a new scan to realign the wall.";
 "scan.error.camera" = "The camera is unavailable. Try starting a new scan.";
 "scan.error.insufficient_mesh" = "Not enough surface data. Scan more slowly and closer to the wall.";
-"scan.error.edges_too_close" = "The marks are too close. Mark opposite edges of the wall.";
+"scan.error.edges_too_close" = "The marks are too close. Mark the four opposite corners of the wall.";
 "scan.error.plane_fit" = "Couldn’t isolate the wall. Aim at a clear, well-lit area.";
 "scan.error.poor_coverage" = "Not enough wall samples. Scan the full height from end to end.";
-"scan.error.missing_edges" = "Both edges are needed. Mark the left edge first.";
+"scan.error.missing_edges" = "All four corners are needed. Mark bottom-left first.";
 
 /* Results */
 "results.title" = "Results";

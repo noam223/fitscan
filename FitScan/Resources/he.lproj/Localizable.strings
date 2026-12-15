@@ -190,10 +190,19 @@
 "scan.mark_edges" = "מעבר לסימון קצוות";
 "scan.mark_left" = "מקמו את הכוונת על הקצה השמאלי.";
 "scan.mark_right" = "כוונו לקצה הימני באותו הגובה.";
+"scan.mark_bottom_left" = "כוונו את הכוונת לפינה התחתונה־שמאלית של הקיר.";
+"scan.mark_bottom_right" = "כוונו לפינה התחתונה־ימנית.";
+"scan.mark_top_right" = "כוונו לפינה העליונה־ימנית.";
+"scan.mark_top_left" = "כוונו לפינה העליונה־שמאלית.";
+"scan.corner.bottom_left" = "סימון פינה תחתונה־שמאלית";
+"scan.corner.bottom_right" = "סימון פינה תחתונה־ימנית";
+"scan.corner.top_right" = "סימון פינה עליונה־ימנית";
+"scan.corner.top_left" = "סימון פינה עליונה־שמאלית";
+"scan.corner.progress" = "פינה %d מתוך %d";
 "scan.edge.left" = "סימון הקצה השמאלי";
 "scan.edge.right" = "סימון הקצה הימני";
-"scan.undo_edge" = "ביטול סימון הקצה השמאלי";
-"scan.tap_miss" = "לא זוהה קיר. נסו שוב מקרוב באותו קצה.";
+"scan.undo_edge" = "ביטול הפינה האחרונה";
+"scan.tap_miss" = "לא זוהה קיר. נסו שוב מקרוב באותה פינה.";
 "scan.sample_profile" = "חישוב המידות ופרופיל הקיר…";
 "scan.done" = "הסריקה הושלמה";
 "scan.save" = "שמירת המדידות";
@@ -204,7 +213,7 @@
 "scan.mock.choose" = "חיישן LiDAR אינו זמין. בחרו קיר לדוגמה.";
 "scan.mock.start" = "התחלת הדגמה";
 "scan.mock.capturing" = "הדמיית סריקת קיר…";
-"scan.mock.edge" = "אשרו את הקצה המודגש.";
+"scan.mock.edge" = "אשרו את הפינה המודגשת.";
 "scan.mock.scenario" = "קיר לדוגמה";
 "scan.mock.scenario.nicheWithSkirting" = "נישה עם פאנל ריצוף";
 "scan.mock.scenario.fullWallStraight" = "קיר ישר";
@@ -218,10 +227,10 @@
 "scan.error.interrupted" = "פעולת המצלמה נקטעה. התחילו סריקה חדשה כדי להתמקם שוב מול הקיר.";
 "scan.error.camera" = "המצלמה אינה זמינה. נסו להתחיל סריקה חדשה.";
 "scan.error.insufficient_mesh" = "לא נאספו מספיק נתונים. סרקו לאט יותר וקרוב יותר לקיר.";
-"scan.error.edges_too_close" = "הסימונים קרובים מדי. סמנו את שני קצות הקיר.";
+"scan.error.edges_too_close" = "הסימונים קרובים מדי. סמנו את ארבע פינות הקיר.";
 "scan.error.plane_fit" = "לא ניתן לזהות את מישור הקיר. כוונו לאזור פנוי ומואר.";
 "scan.error.poor_coverage" = "לא נאספו מספיק דגימות מהקיר. סרקו לכל הגובה מקצה לקצה.";
-"scan.error.missing_edges" = "נדרשים שני קצוות. סמנו תחילה את הקצה השמאלי.";
+"scan.error.missing_edges" = "נדרשות ארבע פינות. התחילו בפינה התחתונה־שמאלית.";
 
 /* Results */
 "results.title" = "תוצאות";

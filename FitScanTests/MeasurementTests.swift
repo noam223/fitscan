@@ -122,11 +122,10 @@ extension MeasurementTests {
             session.beginCapture()
             try await waitForPhase(session) { $0 == .markEdges }
             session.markEdge()
-            XCTAssertEqual(session.edgeStep, .needRight)
+            XCTAssertEqual(session.edgeStep, .bottomRight)
             session.resetEdges()
-            XCTAssertEqual(session.edgeStep, .needLeft)
-            session.markEdge()
-            session.markEdge()
+            XCTAssertEqual(session.edgeStep, .bottomLeft)
+            for _ in 0..<4 { session.markEdge() }
             try await waitForPhase(session) { phase in
                 if case .finished = phase { return true }
                 return false
