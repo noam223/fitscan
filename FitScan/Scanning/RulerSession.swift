@@ -19,6 +19,42 @@ enum RulerPhase: Equatable {
     case failed(String)
 }
 
+/// What the ruler is doing this frame, so a bad lock can be seen while aiming.
+struct RulerLiveDiagnostic: Equatable {
+    var source: HitSource = .unknown
+    var tracking: String = "unavailable"
+    var cameraMeters: Float = 0
+    var speedMetersPerSecond: Float = 0
+    var samples: Int = 0
+    var spreadMeters: Float = 0
+    var jumpMeters: Float = 0
+    var mixedSources = false
+    var fresh = false
+    var trackingBlocked = false
+    var movingTooFast = false
+
+    /// Localization keys for the failures that would move the locked point.
+    var faultKeys: [String] {
+        var keys: [String] = []
+        if !fresh { keys.append("ruler.diag.fault.surface") }
+        if movingTooFast { keys.append("ruler.diag.fault.fast") }
+        if trackingBlocked { keys.append("ruler.diag.fault.tracking") }
+        switch source {
+        case .sceneDepth, .smoothedSceneDepth:
+            keys.append("ruler.diag.fault.depth")
+        case .estimatedPlane:
+            keys.append("ruler.diag.fault.estimated")
+        default:
+            break
+        }
+        if mixedSources { keys.append("ruler.diag.fault.mixed") }
+        if jumpMeters > 0.015 { keys.append("ruler.diag.fault.jump") }
+        if spreadMeters > 0.02 { keys.append("ruler.diag.fault.spread") }
+        if fresh, samples < 3, !movingTooFast { keys.append("ruler.diag.fault.hold") }
+        return keys
+    }
+}
+
 /// Two-point ruler on LiDAR depth under the reticle: smooth cursor, place the previewed
 /// candidate, micro-snap onto point A's surface (~2 cm) when B is on the same face.
 @Observable
@@ -39,6 +75,8 @@ final class RulerSession {
     private(set) var placedA: RulerPlacedPoint?
     private(set) var placedB: RulerPlacedPoint?
     private(set) var cameraSpeedMetersPerSecond: Float = 0
+    /// Live readout for the on-screen diagnostic. Updated every tracking frame.
+    private(set) var diagnostic = RulerLiveDiagnostic()
 
     let usesMockData = !DeviceInfo.supportsLiDAR
     let arController = ARScanController()
@@ -53,8 +91,12 @@ final class RulerSession {
     @ObservationIgnored private var fastMotionNoticeUntil: Date?
     /// Unsmoothed hits under the reticle. Placement medians these; the reticle does not.
     @ObservationIgnored private var rawSamples: [SurfaceHit] = []
+    @ObservationIgnored private var jumpPeakMeters: Float = 0
+    @ObservationIgnored private var jumpPeakUntil = Date.distantPast
     private static let rawSampleLimit = 8
     private static let minimumLockSamples = 3
+    /// Metres of aim change that starts a new sample window. Below this, noise stays in the median.
+    private static let reaimMeters: Float = 0.12
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let world = RulerWorldRenderer()
 
@@ -76,9 +118,15 @@ final class RulerSession {
         return RulerGeometry.distanceMm(from: pointA, to: end)
     }
 
-    /// Endpoint the distance label follows. Smoothed `liveHit` is only the reticle.
+    /// Endpoint the distance label and the tape follow. This is the same median `+` locks,
+    /// so a single jumped frame does not move the number.
     var measurementEnd: SIMD3<Float>? {
-        pointB ?? rawSamples.last?.position ?? liveHit?.position
+        if let pointB { return pointB }
+        if rawSamples.count >= Self.minimumLockSamples,
+           let stable = RulerGeometry.robustPosition(rawSamples.map(\.position)) {
+            return stable
+        }
+        return rawSamples.last?.position ?? liveHit?.position
     }
 
     var needsCameraAccess: Bool {
@@ -228,12 +276,14 @@ final class RulerSession {
             let withinGrace = lastFreshHitAt.map { Date().timeIntervalSince($0) < Self.hitGraceSeconds } ?? false
             liveHitIsFresh = withinGrace && liveHit != nil
             if pointA == nil, !withinGrace { liveHit = nil }
+            publishDiagnostic(source: liveHit?.source ?? .unknown, jumpMeters: 0, fresh: liveHitIsFresh)
             return
         }
 
         let snapped = snappedToFirstSurface(raw)
-        if let last = rawSamples.last,
-           simd_distance(last.position, snapped.position) > RulerGeometry.smoothingSnapThreshold {
+        let jump = rawSamples.last.map { simd_distance($0.position, snapped.position) } ?? 0
+        // A few centimetres is LiDAR noise. Only a real re-aim throws the window away.
+        if let last = rawSamples.last, simd_distance(last.position, snapped.position) > Self.reaimMeters {
             rawSamples.removeAll()
         }
         rawSamples.append(snapped)
@@ -241,12 +291,62 @@ final class RulerSession {
             rawSamples.removeFirst(rawSamples.count - Self.rawSampleLimit)
         }
 
-        let jump = liveHit.map { simd_distance($0.position, snapped.position) } ?? 1
-        let factor = min(1, max(0.15, jump / RulerGeometry.smoothingSnapThreshold))
-        liveHit = RulerGeometry.smooth(previous: liveHit, next: snapped, factor: factor)
+        if rawSamples.count >= Self.minimumLockSamples,
+           let stable = RulerGeometry.robustPosition(rawSamples.map(\.position)) {
+            liveHit = SurfaceHit(
+                position: stable,
+                normal: snapped.normal,
+                hasPlane: snapped.hasPlane,
+                source: RulerGeometry.majoritySource(rawSamples)
+            )
+        } else {
+            liveHit = RulerGeometry.smooth(
+                previous: liveHit,
+                next: snapped,
+                factor: 0.35,
+                snapThreshold: 0.2
+            )
+        }
         liveHitIsFresh = true
         lastFreshHitAt = Date()
         surfaceReady = true
+        publishDiagnostic(source: snapped.source, jumpMeters: jump, fresh: true)
+    }
+
+    /// Numbers the diagnostic panel reads. A jump stays visible for a moment so it can be read.
+    private func publishDiagnostic(source: HitSource, jumpMeters: Float, fresh: Bool) {
+        let now = Date()
+        if jumpMeters > 0.008 {
+            jumpPeakMeters = max(jumpMeters, now < jumpPeakUntil ? jumpPeakMeters : 0)
+            jumpPeakUntil = now.addingTimeInterval(1.2)
+        } else if now > jumpPeakUntil {
+            jumpPeakMeters = 0
+        }
+
+        let positions = rawSamples.map(\.position)
+        let spread: Float
+        if let median = RulerGeometry.robustPosition(positions), !positions.isEmpty {
+            spread = positions.map { simd_distance($0, median) }.max() ?? 0
+        } else {
+            spread = 0
+        }
+        let cameraDistance = arController.cameraWorldPosition.flatMap { camera in
+            (liveHit ?? rawSamples.last).map { simd_distance(camera, $0.position) }
+        } ?? 0
+
+        diagnostic = RulerLiveDiagnostic(
+            source: source,
+            tracking: arController.trackingStateLabel,
+            cameraMeters: cameraDistance,
+            speedMetersPerSecond: cameraSpeedMetersPerSecond,
+            samples: rawSamples.count,
+            spreadMeters: spread,
+            jumpMeters: jumpPeakMeters,
+            mixedSources: Set(rawSamples.map(\.source)).count > 1,
+            fresh: fresh,
+            trackingBlocked: arController.rulerPlacementBlocked,
+            movingTooFast: arController.cameraMovedTooFast || cameraSpeedMetersPerSecond > RulerGeometry.maxCameraSpeedMetersPerSecond
+        )
     }
 
     /// Same-face micro-snap onto point A's surface while placing B.
@@ -375,6 +475,9 @@ final class RulerSession {
         placedA = nil
         placedB = nil
         rawSamples.removeAll()
+        jumpPeakMeters = 0
+        jumpPeakUntil = .distantPast
+        diagnostic = RulerLiveDiagnostic()
     }
 
     /// The current tape as a calibration trial, before a reference distance is entered.

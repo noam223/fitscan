@@ -7,6 +7,7 @@ struct RulerFlowView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var session = RulerSession()
     @State private var showCalibration = false
+    @State private var showDiagnostics = true
 
     var body: some View {
         ZStack {
@@ -44,6 +45,13 @@ struct RulerFlowView: View {
 
                 VStack(spacing: 0) {
                     topChrome
+                    if showDiagnostics, !session.usesMockData {
+                        HStack {
+                            RulerDiagnosticPanel(diagnostic: session.diagnostic)
+                            Spacer(minLength: 40)
+                        }
+                        .padding(.top, 8)
+                    }
                     Spacer(minLength: 0)
                     bottomChrome
                 }
@@ -110,7 +118,16 @@ struct RulerFlowView: View {
 
             Spacer(minLength: 12)
 
-            Color.clear.frame(width: 40, height: 40)
+            Button {
+                showDiagnostics.toggle()
+            } label: {
+                Image(systemName: "waveform")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.black.opacity(0.35), in: Circle())
+            }
+            .accessibilityLabel(Text("ruler.diag.toggle"))
         }
         .padding(.top, 4)
     }
@@ -128,7 +145,7 @@ struct RulerFlowView: View {
                 }
             }
 
-            if let source = session.liveHit?.source, !session.usesMockData {
+            if !showDiagnostics, let source = session.liveHit?.source, !session.usesMockData {
                 Text(LocalizedStringKey(source.localizationKey))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.85))
@@ -387,5 +404,52 @@ private struct RulerDistanceLabel: View {
             CGPoint(x: a.x + t0 * dx, y: a.y + t0 * dy),
             CGPoint(x: a.x + t1 * dx, y: a.y + t1 * dy)
         )
+    }
+}
+
+/// Live failure readout. Orange lines are the conditions that move the locked point.
+private struct RulerDiagnosticPanel: View {
+    var diagnostic: RulerLiveDiagnostic
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("ruler.diag.title")
+                .font(.caption2.weight(.semibold))
+            Text(LocalizedStringKey(diagnostic.source.localizationKey))
+            Text(diagnostic.tracking)
+            Text(cameraLine)
+            Text(speedLine)
+            Text(windowLine)
+            if diagnostic.faultKeys.isEmpty {
+                Text("ruler.diag.stable")
+                    .foregroundStyle(.green)
+            } else {
+                ForEach(diagnostic.faultKeys, id: \.self) { key in
+                    Text(LocalizedStringKey(key))
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .font(.caption2.monospaced())
+        .foregroundStyle(.white)
+        .multilineTextAlignment(.leading)
+        .padding(10)
+        .frame(maxWidth: 280, alignment: .leading)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var cameraLine: String {
+        String(format: String(localized: "ruler.diag.camera"), locale: .current, Double(diagnostic.cameraMeters))
+    }
+
+    private var speedLine: String {
+        String(format: String(localized: "ruler.diag.speed"), locale: .current, Double(diagnostic.speedMetersPerSecond))
+    }
+
+    private var windowLine: String {
+        let samples = String(format: String(localized: "ruler.diag.samples"), locale: .current, diagnostic.samples)
+        let spread = String(format: String(localized: "ruler.diag.spread"), locale: .current, Double(diagnostic.spreadMeters * 1000))
+        let jump = String(format: String(localized: "ruler.diag.jump"), locale: .current, Double(diagnostic.jumpMeters * 1000))
+        return "\(samples) · \(spread) · \(jump)"
     }
 }

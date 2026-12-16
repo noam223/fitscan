@@ -195,27 +195,49 @@ final class ARScanController {
     /// Screen offset (points) of the extra depth samples used to estimate the surface normal.
     static let normalSampleOffsetPoints: CGFloat = 24
 
-    /// Ruler hit, same source Measure uses on a LiDAR iPhone: the reconstructed mesh, then the
-    /// plane ARKit built from that mesh. The raw depth pixel is only a stand-in until the near
-    /// wall has triangles — it is too noisy to be the measurement.
+    /// Ruler hit. A detected plane is the surface Measure locks to: one mesh triangle often
+    /// sits 2–4 cm in front of that plane, and flipping between them is the reticle jump.
+    /// The full mesh walk runs only when no plane is available. Raw depth is the last resort.
     func raycastSurfaceHit(at viewPoint: CGPoint?) -> SurfaceHit? {
         guard let arView, isRunning, let frame = arView.session.currentFrame else { return nil }
         let point = viewPoint ?? CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
-
         let depthHit = depthSurfaceHit(at: point, in: arView, frame: frame)
+
+        if let plane = raycastPlaneHit(at: point, targets: [.existingPlaneGeometry], alignments: [.any]),
+           !meshIsFartherFace(plane, than: depthHit) {
+            rememberPlane(plane)
+            return plane
+        }
+        if let held = heldPlaneHit(through: point, in: arView) {
+            return held
+        }
         if let meshHit = raycastMeshSurfaceHit(at: point), !meshIsFartherFace(meshHit, than: depthHit) {
-            if let plane = raycastPlaneHit(at: point, targets: [.existingPlaneGeometry], alignments: [.any]),
-               simd_distance(plane.position, meshHit.position) <= Self.planeAgreementMeters {
-                return plane
-            }
             return meshHit
         }
-        if let depthHit { return depthHit }
-        return raycastPlaneHit(
-            at: point,
-            targets: [.existingPlaneGeometry, .estimatedPlane],
-            alignments: [.any]
-        )
+        return depthHit
+    }
+
+    /// A plane hit from the last quarter-second, reused when one frame misses the plane
+    /// and would otherwise fall through to a noisy depth pixel.
+    private var recentPlaneHit: SurfaceHit?
+    private var recentPlaneAt: Date?
+
+    private func rememberPlane(_ hit: SurfaceHit) {
+        recentPlaneHit = hit
+        recentPlaneAt = Date()
+    }
+
+    private func heldPlaneHit(through point: CGPoint, in arView: ARView) -> SurfaceHit? {
+        guard let recentPlaneHit, let recentPlaneAt,
+              Date().timeIntervalSince(recentPlaneAt) < 0.25,
+              let ray = arView.ray(through: point)
+        else { return nil }
+        let toHit = recentPlaneHit.position - ray.origin
+        let length = simd_length(toHit)
+        guard length > 0.05 else { return nil }
+        let alignment = simd_dot(simd_normalize(ray.direction), toHit / length)
+        guard alignment > 0.995 else { return nil }
+        return recentPlaneHit
     }
 
     /// True when the mesh triangle is a face behind the depth sample, not the wall being aimed at.
