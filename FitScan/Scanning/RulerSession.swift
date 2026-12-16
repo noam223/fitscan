@@ -4,55 +4,11 @@ import Observation
 import UIKit
 import simd
 
-/// A locked tape end. `filtered` is the median used for the distance; `raw` is the last frame.
-struct RulerPlacedPoint: Equatable {
-    var filtered: SIMD3<Float>
-    var raw: SIMD3<Float>
-    var source: HitSource
-    var cameraDistanceMeters: Float
-}
-
 enum RulerPhase: Equatable {
     case idle
     case calibrating
     case measuring
     case failed(String)
-}
-
-/// What the ruler is doing this frame, so a bad lock can be seen while aiming.
-struct RulerLiveDiagnostic: Equatable {
-    var source: HitSource = .unknown
-    var tracking: String = "unavailable"
-    var cameraMeters: Float = 0
-    var speedMetersPerSecond: Float = 0
-    var samples: Int = 0
-    var spreadMeters: Float = 0
-    var jumpMeters: Float = 0
-    var mixedSources = false
-    var fresh = false
-    var trackingBlocked = false
-    var movingTooFast = false
-
-    /// Localization keys for the failures that would move the locked point.
-    var faultKeys: [String] {
-        var keys: [String] = []
-        if !fresh { keys.append("ruler.diag.fault.surface") }
-        if movingTooFast { keys.append("ruler.diag.fault.fast") }
-        if trackingBlocked { keys.append("ruler.diag.fault.tracking") }
-        switch source {
-        case .sceneDepth, .smoothedSceneDepth:
-            keys.append("ruler.diag.fault.depth")
-        case .estimatedPlane:
-            keys.append("ruler.diag.fault.estimated")
-        default:
-            break
-        }
-        if mixedSources { keys.append("ruler.diag.fault.mixed") }
-        if jumpMeters > 0.015 { keys.append("ruler.diag.fault.jump") }
-        if spreadMeters > 0.02 { keys.append("ruler.diag.fault.spread") }
-        if fresh, samples < 3, !movingTooFast { keys.append("ruler.diag.fault.hold") }
-        return keys
-    }
 }
 
 /// Two-point ruler on LiDAR depth under the reticle: smooth cursor, place the previewed
@@ -71,12 +27,6 @@ final class RulerSession {
     private(set) var surfaceReady = false
     /// Shown after a fast move discarded the current tape.
     private(set) var fastMotionNotice = false
-    /// Median-locked ends of the current tape. The reticle does not write these.
-    private(set) var placedA: RulerPlacedPoint?
-    private(set) var placedB: RulerPlacedPoint?
-    private(set) var cameraSpeedMetersPerSecond: Float = 0
-    /// Live readout for the on-screen diagnostic. Updated every tracking frame.
-    private(set) var diagnostic = RulerLiveDiagnostic()
 
     let usesMockData = !DeviceInfo.supportsLiDAR
     let arController = ARScanController()
@@ -91,8 +41,6 @@ final class RulerSession {
     @ObservationIgnored private var fastMotionNoticeUntil: Date?
     /// Unsmoothed hits under the reticle. Placement medians these; the reticle does not.
     @ObservationIgnored private var rawSamples: [SurfaceHit] = []
-    @ObservationIgnored private var jumpPeakMeters: Float = 0
-    @ObservationIgnored private var jumpPeakUntil = Date.distantPast
     private static let rawSampleLimit = 8
     private static let minimumLockSamples = 3
     /// Metres of aim change that starts a new sample window. Below this, noise stays in the median.
@@ -158,6 +106,13 @@ final class RulerSession {
 
     var isComplete: Bool { pointA != nil && pointB != nil }
 
+    /// True after a slow pass has built a LiDAR plane or a usable mesh.
+    private var roomIsMapped: Bool {
+        if usesMockData { return true }
+        if arController.triangleCount >= 800 { return true }
+        return rawSamples.contains { $0.source == .planeGeometry }
+    }
+
     var coachingKey: String {
         switch phase {
         case .idle:
@@ -166,6 +121,7 @@ final class RulerSession {
             return "ruler.calibrating"
         case .measuring:
             if fastMotionNotice { return "ruler.too_fast" }
+            if pointA == nil, !roomIsMapped { return "ruler.sweep_room" }
             if !usesMockData, !surfaceReady || !liveHitIsFresh { return "ruler.find_surface" }
             if !usesMockData, rawSamples.count < Self.minimumLockSamples { return "ruler.hold_still" }
             if pointA == nil { return "ruler.mark_a" }
@@ -258,9 +214,6 @@ final class RulerSession {
         guard let last = lastCameraSample else { return false }
         let dt = Float(now.timeIntervalSince(last.time))
         let moved = simd_distance(position, last.position)
-        if dt > 0.02 && dt < 0.5 {
-            cameraSpeedMetersPerSecond = moved / dt
-        }
         return RulerGeometry.cameraMovedTooFast(distanceMeters: moved, dtSeconds: dt)
     }
 
@@ -276,12 +229,10 @@ final class RulerSession {
             let withinGrace = lastFreshHitAt.map { Date().timeIntervalSince($0) < Self.hitGraceSeconds } ?? false
             liveHitIsFresh = withinGrace && liveHit != nil
             if pointA == nil, !withinGrace { liveHit = nil }
-            publishDiagnostic(source: liveHit?.source ?? .unknown, jumpMeters: 0, fresh: liveHitIsFresh)
             return
         }
 
         let snapped = snappedToFirstSurface(raw)
-        let jump = rawSamples.last.map { simd_distance($0.position, snapped.position) } ?? 0
         // A few centimetres is LiDAR noise. Only a real re-aim throws the window away.
         if let last = rawSamples.last, simd_distance(last.position, snapped.position) > Self.reaimMeters {
             rawSamples.removeAll()
@@ -310,43 +261,6 @@ final class RulerSession {
         liveHitIsFresh = true
         lastFreshHitAt = Date()
         surfaceReady = true
-        publishDiagnostic(source: snapped.source, jumpMeters: jump, fresh: true)
-    }
-
-    /// Numbers the diagnostic panel reads. A jump stays visible for a moment so it can be read.
-    private func publishDiagnostic(source: HitSource, jumpMeters: Float, fresh: Bool) {
-        let now = Date()
-        if jumpMeters > 0.008 {
-            jumpPeakMeters = max(jumpMeters, now < jumpPeakUntil ? jumpPeakMeters : 0)
-            jumpPeakUntil = now.addingTimeInterval(1.2)
-        } else if now > jumpPeakUntil {
-            jumpPeakMeters = 0
-        }
-
-        let positions = rawSamples.map(\.position)
-        let spread: Float
-        if let median = RulerGeometry.robustPosition(positions), !positions.isEmpty {
-            spread = positions.map { simd_distance($0, median) }.max() ?? 0
-        } else {
-            spread = 0
-        }
-        let cameraDistance = arController.cameraWorldPosition.flatMap { camera in
-            (liveHit ?? rawSamples.last).map { simd_distance(camera, $0.position) }
-        } ?? 0
-
-        diagnostic = RulerLiveDiagnostic(
-            source: source,
-            tracking: arController.trackingStateLabel,
-            cameraMeters: cameraDistance,
-            speedMetersPerSecond: cameraSpeedMetersPerSecond,
-            samples: rawSamples.count,
-            spreadMeters: spread,
-            jumpMeters: jumpPeakMeters,
-            mixedSources: Set(rawSamples.map(\.source)).count > 1,
-            fresh: fresh,
-            trackingBlocked: arController.rulerPlacementBlocked,
-            movingTooFast: arController.cameraMovedTooFast || cameraSpeedMetersPerSecond > RulerGeometry.maxCameraSpeedMetersPerSecond
-        )
     }
 
     /// Same-face micro-snap onto point A's surface while placing B.
@@ -377,25 +291,19 @@ final class RulerSession {
         }
 
         let hit: SurfaceHit?
-        let rawPosition: SIMD3<Float>?
         if usesMockData {
             mockSeed += 1
             let x = (viewPoint.map { Float($0.x) } ?? mockSeed * 180) / 500
             let y = (viewPoint.map { Float($0.y) } ?? 200) / 800
             hit = SurfaceHit(position: SIMD3(x, 1.2 - y, -2.0), normal: SIMD3(0, 0, 1), hasPlane: true, source: .mesh)
-            rawPosition = hit?.position
         } else if !trackingAllowsLock || arController.cameraMovedTooFast {
             missedHit = true
             return
-        } else if let locked = lockedHit() {
-            hit = locked.locked
-            rawPosition = locked.raw.position
         } else {
-            hit = nil
-            rawPosition = nil
+            hit = lockedHit()?.locked
         }
 
-        guard let hit, let rawPosition else {
+        guard let hit else {
             missedHit = true
             return
         }
@@ -404,24 +312,13 @@ final class RulerSession {
         fastMotionNoticeUntil = nil
         surfaceReady = true
 
-        let cameraDistance = arController.cameraWorldPosition.map { simd_distance($0, hit.position) } ?? 0
-        let placed = RulerPlacedPoint(
-            filtered: hit.position,
-            raw: rawPosition,
-            source: hit.source,
-            cameraDistanceMeters: cameraDistance
-        )
-
         if pointA == nil || pointB != nil {
             pointA = hit.position
             pointB = nil
-            placedA = placed
-            placedB = nil
             firstPlane = RulerGeometry.Plane(position: hit.position, normal: hit.normal)
             rawSamples.removeAll()
         } else {
             pointB = hit.position
-            placedB = placed
         }
 
         liveHit = hit
@@ -433,10 +330,8 @@ final class RulerSession {
         missedHit = false
         if pointB != nil {
             pointB = nil
-            placedB = nil
         } else if pointA != nil {
             pointA = nil
-            placedA = nil
             firstPlane = nil
             liveHit = nil
         }
@@ -472,34 +367,7 @@ final class RulerSession {
         surfaceReady = usesMockData
         mockSeed = 0
         firstPlane = nil
-        placedA = nil
-        placedB = nil
         rawSamples.removeAll()
-        jumpPeakMeters = 0
-        jumpPeakUntil = .distantPast
-        diagnostic = RulerLiveDiagnostic()
-    }
-
-    /// The current tape as a calibration trial, before a reference distance is entered.
-    func makeTrial() -> RulerTrial? {
-        guard let placedA, let placedB else { return nil }
-        return RulerTrial(
-            id: UUID(),
-            createdAt: Date(),
-            pointA: RulerTrialPoint(
-                position: placedA.filtered, hitSource: placedA.source,
-                cameraDistanceMeters: placedA.cameraDistanceMeters
-            ),
-            pointB: RulerTrialPoint(
-                position: placedB.filtered, hitSource: placedB.source,
-                cameraDistanceMeters: placedB.cameraDistanceMeters
-            ),
-            rawMeters: simd_distance(placedA.raw, placedB.raw),
-            filteredMeters: simd_distance(placedA.filtered, placedB.filtered),
-            referenceMeters: nil,
-            trackingState: arController.trackingStateLabel,
-            cameraSpeedMetersPerSecond: cameraSpeedMetersPerSecond
-        )
     }
 
     /// Median of the recent raw hits. Returns nil until the aim has been steady for a few frames.

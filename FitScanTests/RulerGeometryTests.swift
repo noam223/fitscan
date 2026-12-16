@@ -81,12 +81,4 @@ final class RulerGeometryTests: XCTestCase {
         XCTAssertEqual(locked.x, 1.001, accuracy: 0.01)
         XCTAssertEqual(locked.y, 0, accuracy: 0.001)
     }
-
-    func testScaleFitRecoversAKnownLine() {
-        let measured: [Float] = [1, 2, 3]
-        let reference: [Float] = [1.02, 2.04, 3.06]
-        let fit = try XCTUnwrap(RulerCalibrationMath.fitScaleOffset(measured: measured, reference: reference))
-        XCTAssertEqual(fit.scale, 1.02, accuracy: 0.001)
-        XCTAssertEqual(fit.offset, 0, accuracy: 0.01)
-    }
 }

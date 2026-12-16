@@ -4,7 +4,6 @@ struct ProjectsListView: View {
     @Environment(ProjectStore.self) private var store
     @State private var showNewProject = false
     @State private var showRuler = false
-    @State private var showCalibration = false
     @State private var createdProject: UUID?
     @State private var selectedProject: UUID?
 
@@ -31,10 +30,6 @@ struct ProjectsListView: View {
                     .frame(minHeight: 52)
                 }
                 .buttonStyle(.plain)
-                Button { showCalibration = true } label: {
-                    Label("ruler.calibration.open", systemImage: "chart.xyaxis.line")
-                        .frame(minHeight: 44)
-                }
             } header: {
                 Text("ruler.menu_section")
             } footer: {
@@ -109,9 +104,6 @@ struct ProjectsListView: View {
         }
         .fullScreenCover(isPresented: $showRuler) {
             RulerFlowView()
-        }
-        .sheet(isPresented: $showCalibration) {
-            RulerCalibrationView(pending: nil)
         }
         .sheet(isPresented: $showNewProject, onDismiss: {
             selectedProject = createdProject
