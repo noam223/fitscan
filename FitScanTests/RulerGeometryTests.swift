@@ -62,4 +62,31 @@ final class RulerGeometryTests: XCTestCase {
         let b = SIMD3<Float>(2.16, 1, 0)
         XCTAssertEqual(RulerGeometry.distanceMm(from: a, to: b), 2160)
     }
+
+    func testFastCameraMoveIsFlagged() {
+        XCTAssertTrue(RulerGeometry.cameraMovedTooFast(distanceMeters: 0.05, dtSeconds: 0.033))
+        XCTAssertFalse(RulerGeometry.cameraMovedTooFast(distanceMeters: 0.01, dtSeconds: 0.033))
+        XCTAssertFalse(RulerGeometry.cameraMovedTooFast(distanceMeters: 2, dtSeconds: 0))
+    }
+
+    func testRobustPositionDropsASingleOutlier() {
+        let points: [SIMD3<Float>] = [
+            SIMD3(1, 0, 0),
+            SIMD3(1.002, 0, 0),
+            SIMD3(0.998, 0, 0),
+            SIMD3(1.001, 0, 0),
+            SIMD3(1.4, 0, 0),
+        ]
+        let locked = try XCTUnwrap(RulerGeometry.robustPosition(points))
+        XCTAssertEqual(locked.x, 1.001, accuracy: 0.01)
+        XCTAssertEqual(locked.y, 0, accuracy: 0.001)
+    }
+
+    func testScaleFitRecoversAKnownLine() {
+        let measured: [Float] = [1, 2, 3]
+        let reference: [Float] = [1.02, 2.04, 3.06]
+        let fit = try XCTUnwrap(RulerCalibrationMath.fitScaleOffset(measured: measured, reference: reference))
+        XCTAssertEqual(fit.scale, 1.02, accuracy: 0.001)
+        XCTAssertEqual(fit.offset, 0, accuracy: 0.01)
+    }
 }

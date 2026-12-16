@@ -4,6 +4,14 @@ import Observation
 import UIKit
 import simd
 
+/// A locked tape end. `filtered` is the median used for the distance; `raw` is the last frame.
+struct RulerPlacedPoint: Equatable {
+    var filtered: SIMD3<Float>
+    var raw: SIMD3<Float>
+    var source: HitSource
+    var cameraDistanceMeters: Float
+}
+
 enum RulerPhase: Equatable {
     case idle
     case calibrating
@@ -25,6 +33,12 @@ final class RulerSession {
     private(set) var liveHitIsFresh = false
     private(set) var missedHit = false
     private(set) var surfaceReady = false
+    /// Shown after a fast move discarded the current tape.
+    private(set) var fastMotionNotice = false
+    /// Median-locked ends of the current tape. The reticle does not write these.
+    private(set) var placedA: RulerPlacedPoint?
+    private(set) var placedB: RulerPlacedPoint?
+    private(set) var cameraSpeedMetersPerSecond: Float = 0
 
     let usesMockData = !DeviceInfo.supportsLiDAR
     let arController = ARScanController()
@@ -35,6 +49,12 @@ final class RulerSession {
     @ObservationIgnored private var lastFreshHitAt: Date?
     /// How long the last hit keeps the reticle "locked" after depth drops out.
     private static let hitGraceSeconds: TimeInterval = 0.5
+    @ObservationIgnored private var lastCameraSample: (position: SIMD3<Float>, time: Date)?
+    @ObservationIgnored private var fastMotionNoticeUntil: Date?
+    /// Unsmoothed hits under the reticle. Placement medians these; the reticle does not.
+    @ObservationIgnored private var rawSamples: [SurfaceHit] = []
+    private static let rawSampleLimit = 8
+    private static let minimumLockSamples = 3
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let world = RulerWorldRenderer()
 
@@ -49,11 +69,16 @@ final class RulerSession {
         return RulerGeometry.distanceMm(from: pointA, to: pointB)
     }
 
-    /// Live tape length while placing the second point.
+    /// Live tape length while placing the second point. Uses the raw hit, not the smoothed reticle.
     var liveDistanceMm: Int? {
         if let distanceMm { return distanceMm }
-        guard let pointA, let live = liveHit?.position else { return nil }
-        return RulerGeometry.distanceMm(from: pointA, to: live)
+        guard let pointA, let end = measurementEnd else { return nil }
+        return RulerGeometry.distanceMm(from: pointA, to: end)
+    }
+
+    /// Endpoint the distance label follows. Smoothed `liveHit` is only the reticle.
+    var measurementEnd: SIMD3<Float>? {
+        pointB ?? rawSamples.last?.position ?? liveHit?.position
     }
 
     var needsCameraAccess: Bool {
@@ -66,9 +91,21 @@ final class RulerSession {
         if usesMockData { return phase == .measuring }
         return phase == .measuring
             && arController.isRunning
-            && !arController.rulerPlacementBlocked
-            && liveHit != nil
+            && !arController.cameraMovedTooFast
+            && trackingAllowsLock
+            && rawSamples.count >= Self.minimumLockSamples
             && liveHitIsFresh
+    }
+
+    /// Normal tracking, or a LiDAR mesh/plane hit on a feature-poor white wall.
+    private var trackingAllowsLock: Bool {
+        if arController.isTrackingNormal { return true }
+        switch rawSamples.last?.source {
+        case .mesh, .planeGeometry:
+            return !arController.rulerPlacementBlocked
+        default:
+            return false
+        }
     }
 
     var isComplete: Bool { pointA != nil && pointB != nil }
@@ -80,7 +117,9 @@ final class RulerSession {
         case .calibrating:
             return "ruler.calibrating"
         case .measuring:
+            if fastMotionNotice { return "ruler.too_fast" }
             if !usesMockData, !surfaceReady || !liveHitIsFresh { return "ruler.find_surface" }
+            if !usesMockData, rawSamples.count < Self.minimumLockSamples { return "ruler.hold_still" }
             if pointA == nil { return "ruler.mark_a" }
             if pointB == nil { return "ruler.mark_b" }
             return "ruler.measured"
@@ -141,6 +180,7 @@ final class RulerSession {
                     phase = .measuring
                 }
                 attachWorldOverlay()
+                noteFastCameraMotion()
                 refreshLiveCursor()
                 syncWorldOverlay()
             }
@@ -148,23 +188,62 @@ final class RulerSession {
         }
     }
 
+    /// A fast move while a tape is in progress shifts the mesh, so the points are dropped
+    /// and the user starts again from the first point.
+    private func noteFastCameraMotion() {
+        let noticeStillVisible = fastMotionNoticeUntil.map { Date() < $0 } ?? false
+        fastMotionNotice = noticeStillVisible
+
+        guard !usesMockData else { return }
+        let tooFast = arController.cameraMovedTooFast || cameraSpeedIsTooFast()
+        guard tooFast, pointA != nil else { return }
+
+        fastMotionNoticeUntil = Date().addingTimeInterval(6)
+        fastMotionNotice = true
+        resetMeasurementState()
+    }
+
+    private func cameraSpeedIsTooFast() -> Bool {
+        guard let position = arController.cameraWorldPosition else { return false }
+        let now = Date()
+        defer { lastCameraSample = (position, now) }
+        guard let last = lastCameraSample else { return false }
+        let dt = Float(now.timeIntervalSince(last.time))
+        let moved = simd_distance(position, last.position)
+        if dt > 0.02 && dt < 0.5 {
+            cameraSpeedMetersPerSecond = moved / dt
+        }
+        return RulerGeometry.cameraMovedTooFast(distanceMeters: moved, dtSeconds: dt)
+    }
+
     private func refreshLiveCursor() {
         if usesMockData {
-            liveHit = SurfaceHit(position: SIMD3(0, 1, -2), normal: SIMD3(0, 0, 1), hasPlane: true)
+            liveHit = SurfaceHit(position: SIMD3(0, 1, -2), normal: SIMD3(0, 0, 1), hasPlane: true, source: .mesh)
             liveHitIsFresh = true
             surfaceReady = true
             return
         }
 
         guard let raw = arController.raycastSurfaceHit(at: nil) else {
-            // Keep the last hit (and the tape) on screen; just stop allowing placement.
             let withinGrace = lastFreshHitAt.map { Date().timeIntervalSince($0) < Self.hitGraceSeconds } ?? false
             liveHitIsFresh = withinGrace && liveHit != nil
             if pointA == nil, !withinGrace { liveHit = nil }
             return
         }
 
-        liveHit = RulerGeometry.smooth(previous: liveHit, next: snappedToFirstSurface(raw))
+        let snapped = snappedToFirstSurface(raw)
+        if let last = rawSamples.last,
+           simd_distance(last.position, snapped.position) > RulerGeometry.smoothingSnapThreshold {
+            rawSamples.removeAll()
+        }
+        rawSamples.append(snapped)
+        if rawSamples.count > Self.rawSampleLimit {
+            rawSamples.removeFirst(rawSamples.count - Self.rawSampleLimit)
+        }
+
+        let jump = liveHit.map { simd_distance($0.position, snapped.position) } ?? 1
+        let factor = min(1, max(0.15, jump / RulerGeometry.smoothingSnapThreshold))
+        liveHit = RulerGeometry.smooth(previous: liveHit, next: snapped, factor: factor)
         liveHitIsFresh = true
         lastFreshHitAt = Date()
         surfaceReady = true
@@ -177,7 +256,7 @@ final class RulerSession {
         else { return hit }
         let snapped = RulerGeometry.snapToPlane(hit.position, plane: plane)
         guard snapped != hit.position else { return hit }
-        return SurfaceHit(position: snapped, normal: plane.normal, hasPlane: hit.hasPlane)
+        return SurfaceHit(position: snapped, normal: plane.normal, hasPlane: hit.hasPlane, source: hit.source)
     }
 
     private func syncWorldOverlay() {
@@ -198,30 +277,51 @@ final class RulerSession {
         }
 
         let hit: SurfaceHit?
+        let rawPosition: SIMD3<Float>?
         if usesMockData {
             mockSeed += 1
             let x = (viewPoint.map { Float($0.x) } ?? mockSeed * 180) / 500
             let y = (viewPoint.map { Float($0.y) } ?? 200) / 800
-            hit = SurfaceHit(position: SIMD3(x, 1.2 - y, -2.0), normal: SIMD3(0, 0, 1), hasPlane: true)
-        } else if let viewPoint {
-            hit = arController.raycastSurfaceHit(at: viewPoint).map(snappedToFirstSurface)
+            hit = SurfaceHit(position: SIMD3(x, 1.2 - y, -2.0), normal: SIMD3(0, 0, 1), hasPlane: true, source: .mesh)
+            rawPosition = hit?.position
+        } else if !trackingAllowsLock || arController.cameraMovedTooFast {
+            missedHit = true
+            return
+        } else if let locked = lockedHit() {
+            hit = locked.locked
+            rawPosition = locked.raw.position
         } else {
-            hit = liveHitIsFresh ? liveHit : nil
+            hit = nil
+            rawPosition = nil
         }
 
-        guard let hit else {
+        guard let hit, let rawPosition else {
             missedHit = true
             return
         }
         missedHit = false
+        fastMotionNotice = false
+        fastMotionNoticeUntil = nil
         surfaceReady = true
+
+        let cameraDistance = arController.cameraWorldPosition.map { simd_distance($0, hit.position) } ?? 0
+        let placed = RulerPlacedPoint(
+            filtered: hit.position,
+            raw: rawPosition,
+            source: hit.source,
+            cameraDistanceMeters: cameraDistance
+        )
 
         if pointA == nil || pointB != nil {
             pointA = hit.position
             pointB = nil
+            placedA = placed
+            placedB = nil
             firstPlane = RulerGeometry.Plane(position: hit.position, normal: hit.normal)
+            rawSamples.removeAll()
         } else {
             pointB = hit.position
+            placedB = placed
         }
 
         liveHit = hit
@@ -233,8 +333,10 @@ final class RulerSession {
         missedHit = false
         if pointB != nil {
             pointB = nil
+            placedB = nil
         } else if pointA != nil {
             pointA = nil
+            placedA = nil
             firstPlane = nil
             liveHit = nil
         }
@@ -242,6 +344,8 @@ final class RulerSession {
     }
 
     func clear() {
+        fastMotionNotice = false
+        fastMotionNoticeUntil = nil
         resetMeasurementState()
         syncWorldOverlay()
     }
@@ -252,6 +356,8 @@ final class RulerSession {
         world.clear()
         arController.stop()
         phase = .idle
+        fastMotionNotice = false
+        fastMotionNoticeUntil = nil
         resetMeasurementState()
     }
 
@@ -261,10 +367,54 @@ final class RulerSession {
         liveHit = nil
         liveHitIsFresh = false
         lastFreshHitAt = nil
+        lastCameraSample = nil
         missedHit = false
         surfaceReady = usesMockData
         mockSeed = 0
         firstPlane = nil
+        placedA = nil
+        placedB = nil
+        rawSamples.removeAll()
+    }
+
+    /// The current tape as a calibration trial, before a reference distance is entered.
+    func makeTrial() -> RulerTrial? {
+        guard let placedA, let placedB else { return nil }
+        return RulerTrial(
+            id: UUID(),
+            createdAt: Date(),
+            pointA: RulerTrialPoint(
+                position: placedA.filtered, hitSource: placedA.source,
+                cameraDistanceMeters: placedA.cameraDistanceMeters
+            ),
+            pointB: RulerTrialPoint(
+                position: placedB.filtered, hitSource: placedB.source,
+                cameraDistanceMeters: placedB.cameraDistanceMeters
+            ),
+            rawMeters: simd_distance(placedA.raw, placedB.raw),
+            filteredMeters: simd_distance(placedA.filtered, placedB.filtered),
+            referenceMeters: nil,
+            trackingState: arController.trackingStateLabel,
+            cameraSpeedMetersPerSecond: cameraSpeedMetersPerSecond
+        )
+    }
+
+    /// Median of the recent raw hits. Returns nil until the aim has been steady for a few frames.
+    private func lockedHit() -> (locked: SurfaceHit, raw: SurfaceHit)? {
+        guard rawSamples.count >= Self.minimumLockSamples,
+              let position = RulerGeometry.robustPosition(rawSamples.map(\.position)),
+              let raw = rawSamples.last
+        else { return nil }
+        let nearest = rawSamples.min {
+            simd_distance($0.position, position) < simd_distance($1.position, position)
+        }
+        let hit = SurfaceHit(
+            position: position,
+            normal: nearest?.normal ?? raw.normal,
+            hasPlane: nearest?.hasPlane ?? raw.hasPlane,
+            source: RulerGeometry.majoritySource(rawSamples)
+        )
+        return (snappedToFirstSurface(hit), raw)
     }
 
     private func fail(_ message: String) {
@@ -273,6 +423,8 @@ final class RulerSession {
         world.clear()
         arController.stop()
         phase = .failed(message)
+        fastMotionNotice = false
+        fastMotionNoticeUntil = nil
         resetMeasurementState()
     }
 }

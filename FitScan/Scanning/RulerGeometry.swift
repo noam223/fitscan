@@ -16,6 +16,15 @@ enum RulerGeometry {
         var normal: SIMD3<Float>
     }
 
+    /// Above this camera speed the mesh can no longer be trusted, so a started tape is discarded.
+    static let maxCameraSpeedMetersPerSecond: Float = 1
+
+    /// True when the device translated too fast for a LiDAR tape to stay accurate.
+    static func cameraMovedTooFast(distanceMeters: Float, dtSeconds: Float) -> Bool {
+        guard dtSeconds > 0.02, dtSeconds < 0.5 else { return false }
+        return distanceMeters / dtSeconds > maxCameraSpeedMetersPerSecond
+    }
+
     /// Indoor range gate matching `ARScanController.maxHitDistanceMeters`.
     static func isHitInRange(distanceFromCamera: Float, maxMeters: Float = 8) -> Bool {
         distanceFromCamera > 0.05 && distanceFromCamera <= maxMeters
@@ -71,8 +80,44 @@ enum RulerGeometry {
         return SurfaceHit(
             position: position,
             normal: normal,
-            hasPlane: previous.hasPlane || next.hasPlane
+            hasPlane: previous.hasPlane || next.hasPlane,
+            source: next.source
         )
+    }
+
+    /// Component-wise median. One noisy frame cannot pull a locked point.
+    static func robustPosition(_ points: [SIMD3<Float>], inlierMeters: Float = 0.04) -> SIMD3<Float>? {
+        guard let seed = componentMedian(points) else { return nil }
+        let inliers = points.filter { simd_distance($0, seed) <= inlierMeters }
+        return componentMedian(inliers.count >= 3 ? inliers : points)
+    }
+
+    /// The source shared by the most samples. Ties keep the first one encountered.
+    static func majoritySource(_ samples: [SurfaceHit]) -> HitSource {
+        var counts: [HitSource: Int] = [:]
+        for sample in samples {
+            counts[sample.source, default: 0] += 1
+        }
+        return counts.max { lhs, rhs in
+            if lhs.value == rhs.value { return false }
+            return lhs.value < rhs.value
+        }?.key ?? .unknown
+    }
+
+    private static func componentMedian(_ points: [SIMD3<Float>]) -> SIMD3<Float>? {
+        guard !points.isEmpty else { return nil }
+        let xs = points.map(\.x).sorted()
+        let ys = points.map(\.y).sorted()
+        let zs = points.map(\.z).sorted()
+        let mid = points.count / 2
+        if points.count % 2 == 0 {
+            return SIMD3(
+                (xs[mid - 1] + xs[mid]) / 2,
+                (ys[mid - 1] + ys[mid]) / 2,
+                (zs[mid - 1] + zs[mid]) / 2
+            )
+        }
+        return SIMD3(xs[mid], ys[mid], zs[mid])
     }
 
     private static func normalizeSafe(_ vector: SIMD3<Float>) -> SIMD3<Float> {

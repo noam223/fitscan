@@ -8,6 +8,27 @@ import ARKit
 import RealityKit
 #endif
 
+/// Which sensor produced a ruler hit. Kept on every placed point so a trial can be compared later.
+enum HitSource: String, Codable, Equatable {
+    case planeGeometry
+    case estimatedPlane
+    case sceneDepth
+    case smoothedSceneDepth
+    case mesh
+    case unknown
+
+    var localizationKey: String {
+        switch self {
+        case .planeGeometry: "ruler.hit.plane"
+        case .estimatedPlane: "ruler.hit.estimated"
+        case .sceneDepth: "ruler.hit.depth"
+        case .smoothedSceneDepth: "ruler.hit.smoothed_depth"
+        case .mesh: "ruler.hit.mesh"
+        case .unknown: "ruler.hit.unknown"
+        }
+    }
+}
+
 /// A surface hit for the LiDAR-first ruler (position + approximate normal).
 struct SurfaceHit: Equatable {
     var position: SIMD3<Float>
@@ -15,21 +36,25 @@ struct SurfaceHit: Equatable {
     var normal: SIMD3<Float>
     /// True when a local mesh plane was fitted around the hit (not a bare triangle).
     var hasPlane: Bool
+    /// The raycast source that produced this hit. Visual smoothing must not change it.
+    var source: HitSource
 
 #if canImport(ARKit)
-    init(from transform: simd_float4x4, hasPlane: Bool) {
+    init(from transform: simd_float4x4, hasPlane: Bool, source: HitSource) {
         position = SIMD3(transform.columns.3.x, transform.columns.3.y, transform.columns.3.z)
         let y = SIMD3(transform.columns.1.x, transform.columns.1.y, transform.columns.1.z)
         let length = simd_length(y)
         normal = length > 1e-5 ? y / length : SIMD3(0, 1, 0)
         self.hasPlane = hasPlane
+        self.source = source
     }
 #endif
 
-    init(position: SIMD3<Float>, normal: SIMD3<Float>, hasPlane: Bool) {
+    init(position: SIMD3<Float>, normal: SIMD3<Float>, hasPlane: Bool, source: HitSource = .unknown) {
         self.position = position
         self.normal = normal
         self.hasPlane = hasPlane
+        self.source = source
     }
 }
 
@@ -44,6 +69,10 @@ final class ARScanController {
     /// Motion or no tracking yet. A white wall's "not enough features" does not set this —
     /// LiDAR depth is still valid there, so the ruler may place points.
     private(set) var rulerPlacementBlocked = true
+    /// ARKit reports the device moved too fast for tracking to stay reliable.
+    private(set) var cameraMovedTooFast = false
+    /// Latest ARKit tracking label for the calibration log (`normal`, `excessiveMotion`, …).
+    private(set) var trackingStateLabel = "unavailable"
     private(set) var trackingHint: String?
 
     /// Estimator input only. This proxy does not measure the fraction of the wall scanned.
@@ -73,11 +102,13 @@ final class ARScanController {
             return
         }
 
-        // LiDAR mesh is the Ruler source of truth; H+V planes remain for wall-scan only.
+        // LiDAR mesh is the ruler surface. Classification is used when this OS build has it.
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = [.horizontal, .vertical]
         config.environmentTexturing = .automatic
-        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
+        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
+            config.sceneReconstruction = .meshWithClassification
+        } else if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
             config.sceneReconstruction = .mesh
         }
         if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
@@ -106,6 +137,7 @@ final class ARScanController {
         triangleCount = 0
         isTrackingNormal = false
         rulerPlacementBlocked = true
+        cameraMovedTooFast = false
         trackingHint = nil
     }
 
@@ -210,7 +242,7 @@ final class ARScanController {
                 normal = unit
             }
         }
-        return SurfaceHit(position: center, normal: normal, hasPlane: false)
+        return SurfaceHit(position: center, normal: normal, hasPlane: false, source: depthSource(in: frame))
     }
 
     /// World point under a view point from the LiDAR depth map (median of a small patch).
@@ -295,6 +327,21 @@ final class ARScanController {
         return sorted[sorted.count / 2]
     }
 
+    private func depthSource(in frame: ARFrame) -> HitSource {
+        frame.smoothedSceneDepth != nil ? .smoothedSceneDepth : .sceneDepth
+    }
+
+    private static func hitSource(for target: ARRaycastQuery.Target) -> HitSource {
+        switch target {
+        case .existingPlaneGeometry, .existingPlaneInfinite:
+            return .planeGeometry
+        case .estimatedPlane:
+            return .estimatedPlane
+        @unknown default:
+            return .unknown
+        }
+    }
+
     private func raycastPlaneHit(
         at viewPoint: CGPoint?,
         targets: [ARRaycastQuery.Target],
@@ -309,7 +356,8 @@ final class ARScanController {
                 for result in arView.raycast(from: point, allowing: target, alignment: alignment) {
                     let hit = SurfaceHit(
                         from: result.worldTransform,
-                        hasPlane: target == .existingPlaneGeometry || target == .existingPlaneInfinite
+                        hasPlane: target == .existingPlaneGeometry || target == .existingPlaneInfinite,
+                        source: Self.hitSource(for: target)
                     )
                     if let camera, simd_distance(hit.position, camera) > Self.maxHitDistanceMeters {
                         continue
@@ -378,7 +426,7 @@ final class ARScanController {
             }
         }
         guard let bestPoint else { return nil }
-        return SurfaceHit(position: bestPoint, normal: bestNormal, hasPlane: false)
+        return SurfaceHit(position: bestPoint, normal: bestNormal, hasPlane: false, source: .mesh)
     }
 
     /// Möller–Trumbore; returns distance along the ray or nil.
@@ -439,6 +487,8 @@ final class ARScanController {
     func refreshMeshStats() {
         guard let frame = arView?.session.currentFrame else {
             isTrackingNormal = false
+            cameraMovedTooFast = false
+            trackingStateLabel = "unavailable"
             trackingHint = String(localized: "scan.tracking.initializing")
             triangleCount = 0
             return
@@ -446,17 +496,40 @@ final class ARScanController {
         switch frame.camera.trackingState {
         case .normal:
             trackingHint = nil
+            trackingStateLabel = "normal"
             rulerPlacementBlocked = false
+            cameraMovedTooFast = false
         case .limited(.excessiveMotion):
             trackingHint = String(localized: "scan.tracking.motion")
+            trackingStateLabel = "excessiveMotion"
             rulerPlacementBlocked = true
+            cameraMovedTooFast = true
         case .limited(.insufficientFeatures):
             // Blank white walls starve the camera of features. Depth is still usable.
             trackingHint = String(localized: "scan.tracking.features")
+            trackingStateLabel = "insufficientFeatures"
             rulerPlacementBlocked = false
-        default:
+            cameraMovedTooFast = false
+        case .limited(.initializing):
             trackingHint = String(localized: "scan.tracking.initializing")
+            trackingStateLabel = "initializing"
             rulerPlacementBlocked = true
+            cameraMovedTooFast = false
+        case .limited(.relocalizing):
+            trackingHint = String(localized: "scan.tracking.initializing")
+            trackingStateLabel = "relocalizing"
+            rulerPlacementBlocked = true
+            cameraMovedTooFast = false
+        case .notAvailable:
+            trackingHint = String(localized: "scan.tracking.initializing")
+            trackingStateLabel = "notAvailable"
+            rulerPlacementBlocked = true
+            cameraMovedTooFast = false
+        @unknown default:
+            trackingHint = String(localized: "scan.tracking.initializing")
+            trackingStateLabel = "unknown"
+            rulerPlacementBlocked = true
+            cameraMovedTooFast = false
         }
         isTrackingNormal = trackingHint == nil
 

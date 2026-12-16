@@ -6,6 +6,7 @@ import UIKit
 struct RulerFlowView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var session = RulerSession()
+    @State private var showCalibration = false
 
     var body: some View {
         ZStack {
@@ -24,6 +25,9 @@ struct RulerFlowView: View {
             if session.phase == .idle { session.start() }
         }
         .onDisappear { session.cancel() }
+        .sheet(isPresented: $showCalibration) {
+            RulerCalibrationView(pending: session.makeTrial())
+        }
     }
 
     private var measureCanvas: some View {
@@ -51,9 +55,11 @@ struct RulerFlowView: View {
         }
     }
 
-    /// Motion / initializing hints override the step text. A white wall's
-    /// "not enough features" hint does not, once a depth hit is live.
+    /// A fast move discarded the tape. That note outranks the generic tracking hint.
     private var coachingText: String {
+        if session.fastMotionNotice, !session.usesMockData {
+            return String(localized: "ruler.too_fast")
+        }
         if let hint = session.arController.trackingHint, !session.usesMockData,
            session.arController.rulerPlacementBlocked || !session.liveHitIsFresh {
             return hint
@@ -111,6 +117,34 @@ struct RulerFlowView: View {
 
     private var bottomChrome: some View {
         VStack(spacing: 14) {
+            if session.isComplete {
+                Button { showCalibration = true } label: {
+                    Text("ruler.save_trial")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.white, in: Capsule())
+                }
+            }
+
+            if let source = session.liveHit?.source, !session.usesMockData {
+                Text(LocalizedStringKey(source.localizationKey))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+
+            if session.fastMotionNotice {
+                Text("ruler.too_fast")
+                    .font(.footnote.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.orange.opacity(0.9), in: Capsule())
+                    .transition(.opacity)
+            }
+
             if session.missedHit {
                 Text("ruler.miss")
                     .font(.footnote.weight(.semibold))
@@ -169,6 +203,7 @@ struct RulerFlowView: View {
             .padding(.bottom, 8)
         }
         .animation(.easeOut(duration: 0.15), value: session.missedHit)
+        .animation(.easeOut(duration: 0.15), value: session.fastMotionNotice)
     }
 
     private func secondaryControl(
@@ -275,7 +310,7 @@ private struct RulerDistanceLabel: View {
 
     private func labelAnchor(in size: CGSize) -> CGPoint? {
         guard let start = session.pointA else { return nil }
-        let endWorld: SIMD3<Float>? = session.pointB ?? session.liveHit?.position
+        let endWorld: SIMD3<Float>? = session.pointB ?? session.measurementEnd
         guard let endWorld else { return nil }
 
         if session.usesMockData {
