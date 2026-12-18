@@ -51,7 +51,7 @@
 "ruler.place_b" = "Add point";
 "ruler.camera_start" = "Starting the camera… hold still for a second.";
 "ruler.sweep_hint" = "Sweep slowly across the wall or floor, then tap +.";
-"ruler.sweep_room" = "Move the camera slowly around the room, then tap +";
+"ruler.sweep_room" = "Move the camera slowly around the room. Measuring opens after the scan";
 "ruler.measured" = "Tap + to measure again";
 "ruler.distance" = "Distance";
 "ruler.meters" = "%.3f m";

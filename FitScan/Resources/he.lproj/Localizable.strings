@@ -51,7 +51,7 @@
 "ruler.place_b" = "הוספת נקודה";
 "ruler.camera_start" = "המצלמה עולה… החזיקו יציב שנייה.";
 "ruler.sweep_hint" = "סרקו לאט על הקיר או הרצפה, ואז לחצו +.";
-"ruler.sweep_room" = "עברו לאט עם המצלמה על החדר, ואז לחצו +";
+"ruler.sweep_room" = "עברו לאט עם המצלמה על החדר. המדידה תיפתח אחרי הסריקה";
 "ruler.measured" = "לחצו + למדידה חדשה";
 "ruler.distance" = "מרחק";
 "ruler.meters" = "%.3f מ׳";

@@ -27,6 +27,8 @@ final class RulerSession {
     private(set) var surfaceReady = false
     /// Shown after a fast move discarded the current tape.
     private(set) var fastMotionNotice = false
+    /// The first point stays locked until the phone has swept a little of the room.
+    private(set) var spaceMapped = false
 
     let usesMockData = !DeviceInfo.supportsLiDAR
     let arController = ARScanController()
@@ -46,6 +48,12 @@ final class RulerSession {
     private static let reaimMeters: Float = 0.12
     /// Shorter than this, the tape is still sitting on point A and must not be shown.
     private static let minimumTapeMeters: Float = 0.02
+    /// Camera travel, in metres, required before the first point can be placed.
+    private static let minimumScanPathMeters: Float = 0.8
+    /// Mesh below this, with no detected plane, is not yet a surface worth measuring.
+    private static let minimumScanTriangles = 400
+    @ObservationIgnored private var scanCameraSample: (position: SIMD3<Float>, time: Date)?
+    @ObservationIgnored private var cameraPathMeters: Float = 0
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let world = RulerWorldRenderer()
 
@@ -89,6 +97,7 @@ final class RulerSession {
             && trackingAllowsLock
             && liveHitIsFresh
             && (liveHit != nil || !rawSamples.isEmpty)
+            && (pointA != nil || spaceMapped)
     }
 
     /// Normal tracking, or a LiDAR mesh/plane hit on a feature-poor white wall.
@@ -104,13 +113,6 @@ final class RulerSession {
 
     var isComplete: Bool { pointA != nil && pointB != nil }
 
-    /// True after a slow pass has built a LiDAR plane or a usable mesh.
-    private var roomIsMapped: Bool {
-        if usesMockData { return true }
-        if arController.triangleCount >= 800 { return true }
-        return rawSamples.contains { $0.source == .planeGeometry }
-    }
-
     var coachingKey: String {
         switch phase {
         case .idle:
@@ -119,7 +121,7 @@ final class RulerSession {
             return "ruler.calibrating"
         case .measuring:
             if fastMotionNotice { return "ruler.too_fast" }
-            if pointA == nil, !roomIsMapped { return "ruler.sweep_room" }
+            if pointA == nil, !spaceMapped { return "ruler.sweep_room" }
             if !usesMockData, !surfaceReady || !liveHitIsFresh { return "ruler.find_surface" }
             if pointA == nil { return "ruler.mark_a" }
             if pointB == nil { return "ruler.mark_b" }
@@ -139,9 +141,11 @@ final class RulerSession {
         work?.cancel()
         resetMeasurementState()
 
+        resetScanProgress()
         if usesMockData {
             phase = .measuring
             surfaceReady = true
+            spaceMapped = true
             return
         }
 
@@ -182,6 +186,7 @@ final class RulerSession {
                 }
                 attachWorldOverlay()
                 refreshLiveCursor()
+                noteScanProgress()
                 syncWorldOverlay()
             }
             try? await Task.sleep(for: .milliseconds(33))
@@ -267,9 +272,37 @@ final class RulerSession {
         return simd_distance(pointA, end) >= Self.minimumTapeMeters
     }
 
+    /// Adds camera travel from this session. The first point stays unavailable until the
+    /// phone has moved through the room and LiDAR has a surface.
+    private func noteScanProgress() {
+        guard !spaceMapped, let position = arController.cameraWorldPosition else { return }
+        let now = Date()
+        defer { scanCameraSample = (position, now) }
+        if let last = scanCameraSample {
+            let dt = Float(now.timeIntervalSince(last.time))
+            let moved = simd_distance(position, last.position)
+            if dt > 0.02, dt < 0.5, moved > 0.004, moved < 0.4 {
+                cameraPathMeters += moved
+            }
+        }
+        let hasSurface = arController.triangleCount >= Self.minimumScanTriangles
+            || liveHit?.source == .planeGeometry
+            || rawSamples.contains { $0.source == .planeGeometry }
+        if cameraPathMeters >= Self.minimumScanPathMeters, hasSurface {
+            spaceMapped = true
+        }
+    }
+
+    private func resetScanProgress() {
+        spaceMapped = false
+        cameraPathMeters = 0
+        scanCameraSample = nil
+    }
+
     /// Places the candidate the preview just showed (no separate precision raycast).
     func placePoint(at viewPoint: CGPoint? = nil) {
         guard phase == .measuring else { return }
+        if pointA == nil, !spaceMapped, !usesMockData { return }
         if !usesMockData, arController.rulerPlacementBlocked {
             missedHit = true
             return
@@ -338,6 +371,7 @@ final class RulerSession {
         phase = .idle
         fastMotionNotice = false
         fastMotionNoticeUntil = nil
+        resetScanProgress()
         resetMeasurementState()
     }
 
