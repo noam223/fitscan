@@ -38,17 +38,29 @@ struct RulerFlowView: View {
                 MeasureReticle(locked: session.liveHitIsFresh || session.usesMockData)
                     .allowsHitTesting(false)
 
+                if showsScanCoach {
+                    scanCoach
+                        .padding(.top, geometry.safeAreaInsets.top)
+                        .padding(.bottom, geometry.safeAreaInsets.bottom + 96)
+                        .padding(.horizontal, 28)
+                }
+
                 VStack(spacing: 0) {
                     topChrome
                     Spacer(minLength: 0)
                     bottomChrome
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, max(12, geometry.safeAreaInsets.bottom > 0 ? 4 : 16))
+                .padding(.top, geometry.safeAreaInsets.top + 12)
+                .padding(.bottom, geometry.safeAreaInsets.bottom + 12)
             }
             .ignoresSafeArea()
         }
+    }
+
+    /// The room-sweep prompt replaces the small top caption until measuring is allowed.
+    private var showsScanCoach: Bool {
+        !session.usesMockData && session.pointA == nil && !session.spaceMapped
     }
 
     /// A fast move discarded the tape. That note outranks the generic tracking hint.
@@ -95,20 +107,37 @@ struct RulerFlowView: View {
 
             Spacer(minLength: 12)
 
-            Text(coachingText)
-                .font(.subheadline.weight(.semibold))
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.black.opacity(0.4), in: Capsule())
-                .frame(maxWidth: 260)
+            if !showsScanCoach {
+                Text(coachingText)
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .frame(maxWidth: 260)
+            }
 
             Spacer(minLength: 12)
 
             Color.clear.frame(width: 40, height: 40)
         }
-        .padding(.top, 4)
+    }
+
+    private var scanCoach: some View {
+        VStack(spacing: 18) {
+            PhoneSweepGlyph()
+            Text("ruler.sweep_title")
+                .font(.title3.weight(.bold))
+            Text("ruler.sweep_room")
+                .font(.body.weight(.medium))
+                .multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 26)
+        .frame(maxWidth: 340)
+        .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     private var bottomChrome: some View {
@@ -366,5 +395,51 @@ private struct RulerDistanceLabel: View {
             CGPoint(x: a.x + t0 * dx, y: a.y + t0 * dy),
             CGPoint(x: a.x + t1 * dx, y: a.y + t1 * dy)
         )
+    }
+}
+
+/// Phone that travels up, down, left and right while the room scan is required.
+private struct PhoneSweepGlyph: View {
+    private static let path: [CGSize] = [
+        CGSize(width: 0, height: -30),
+        CGSize(width: 34, height: -8),
+        CGSize(width: 30, height: 28),
+        CGSize(width: -30, height: 28),
+        CGSize(width: -34, height: -8),
+        CGSize(width: 0, height: -30),
+    ]
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(.white.opacity(0.28), lineWidth: 1.5)
+                .frame(width: 136, height: 136)
+            phone
+                .phaseAnimator(Self.path) { view, phase in
+                    view
+                        .offset(phase)
+                        .rotationEffect(.degrees(Double(phase.width) * 0.4))
+                } animation: { _ in
+                    .easeInOut(duration: 0.7)
+                }
+        }
+        .frame(width: 156, height: 156)
+        .accessibilityHidden(true)
+    }
+
+    private var phone: some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(.white, lineWidth: 2.5)
+            .background {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(.white.opacity(0.08))
+            }
+            .frame(width: 40, height: 72)
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(.white)
+                    .frame(width: 16, height: 4)
+                    .padding(.top, 7)
+            }
     }
 }
